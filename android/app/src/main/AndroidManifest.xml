@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-feature android:name="android.hardware.camera.any" android:required="true" />
+    <uses-permission android:name="android.permission.CAMERA" />
+
     <!-- allowBackup=false: nada de la app (en el futuro, la lista blanca) debe salir del móvil en copias de seguridad (principio 6). -->
     <application
         android:allowBackup="false"

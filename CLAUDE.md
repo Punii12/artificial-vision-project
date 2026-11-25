@@ -142,7 +142,7 @@ Todo ocurre en el mismo sistema de coordenadas: se rota **antes** de detectar. E
 
 ```
 android/                          # proyecto de Android Studio (Kotlin, Gradle con KTS); paquete dev.outis
-  app/src/main/java/dev/outis/    camera/ detect/ track/ anonymize/ render/ record/ ui/  Pipeline.kt  Config.kt
+  app/src/main/java/dev/outis/    camera/ detect/ geom/ track/ anonymize/ render/ record/ ui/  Pipeline.kt  Config.kt
   app/src/main/assets/            yunet.onnx, cascades/*.xml, models/ (exportados desde lab/, fuera de git)
 lab/
   anon/        # implementaciones propias en NumPy (pixelate, nms, hog, ncc, …) + config.py
@@ -213,6 +213,8 @@ El detalle está en `docs/TASKS.md`.
 ---
 
 ## 10. Documentos de trabajo
+
+- `README.md`: para personas que llegan al repo. Qué es Outis y cómo compilar la app y usar `lab/`. Mantenerlo al día si cambian los comandos, las versiones o los requisitos.
 
 - `docs/TASKS.md`: plan por hitos, decisiones pendientes y criterio de "hecho" de cada tarea. Marcar las tareas al acabarlas.
 - `docs/ARCHITECTURE.md`: cómo encajan `lab/` y `android/`, qué se tapa en cada fotograma, estructura de la app, formatos de intercambio y riesgos técnicos.

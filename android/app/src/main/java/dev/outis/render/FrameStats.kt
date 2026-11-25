@@ -1,0 +1,55 @@
+package dev.outis.render
+
+import dev.outis.geom.IntSize
+
+/** Etapas del fotograma que se cronometran para el overlay de depuración. */
+enum class Stage(val label: String) {
+    CONVERT("conv"),
+    PREPARE("prep"),
+    DETECT("det"),
+    PIXELATE("pix"),
+    DRAW("dib"),
+}
+
+/**
+ * Tiempos por etapa (ms) y fps, suavizados con una media móvil exponencial.
+ * Se escribe y se lee desde el hilo de análisis.
+ */
+class FrameStats {
+
+    private val stageMs = FloatArray(Stage.entries.size)
+    private var frameMs = 0f
+    private var lastFrameNs = 0L
+
+    var faces = 0
+    var detectSize = IntSize(0, 0)
+    var threshold = 0f
+
+    /** Anota el tiempo de `stage` desde `startNs` y devuelve el instante actual (para encadenar etapas). */
+    fun mark(stage: Stage, startNs: Long): Long {
+        val now = System.nanoTime()
+        stageMs[stage.ordinal] = smooth(stageMs[stage.ordinal], (now - startNs) / 1e6f)
+        return now
+    }
+
+    /** Llamar una vez por fotograma pintado. */
+    fun frameDone() {
+        val now = System.nanoTime()
+        if (lastFrameNs != 0L) frameMs = smooth(frameMs, (now - lastFrameNs) / 1e6f)
+        lastFrameNs = now
+    }
+
+    val fps: Float get() = if (frameMs > 0f) 1000f / frameMs else 0f
+
+    fun lines(): List<String> = listOf(
+        "%.1f fps".format(fps),
+        Stage.entries.joinToString(" · ") { "${it.label} %.1f".format(stageMs[it.ordinal]) } + " ms",
+        "$faces caras · det ${detectSize.width}×${detectSize.height} · umbral %.2f".format(threshold),
+    )
+
+    private fun smooth(old: Float, new: Float) = if (old == 0f) new else old + SMOOTHING * (new - old)
+
+    private companion object {
+        const val SMOOTHING = 0.1f
+    }
+}

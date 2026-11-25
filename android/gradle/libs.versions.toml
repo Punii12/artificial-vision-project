@@ -2,6 +2,7 @@
 agp = "9.5.2"
 kotlin = "2.4.21"
 activity = "1.13.0"
+coreKtx = "1.19.1"
 camerax = "1.7.0"
 # OpenCV 4.x a propósito: en OpenCV 5, CascadeClassifier y HOGDescriptor pasaron a contrib (xobjdetect),
 # y los necesitamos para el modo clásico. Mantener la misma versión que opencv-python en lab/requirements.txt.
@@ -10,6 +11,7 @@ junit = "4.13.2"
 
 [libraries]
 androidx-activity-ktx = { group = "androidx.activity", name = "activity-ktx", version.ref = "activity" }
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-camera-core = { group = "androidx.camera", name = "camera-core", version.ref = "camerax" }
 androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "camerax" }
 androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }

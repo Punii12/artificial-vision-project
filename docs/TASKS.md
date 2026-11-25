@@ -60,7 +60,7 @@ Notas de este PC:
 - [x] Icono provisional: una "O" pixelada.
 - [x] `gradlew testDebugUnitTest assembleDebug` compila desde la terminal. La primera vez tarda ~6 min (descarga de dependencias); después, ~10 s.
 	- *Aviso conocido, inofensivo:* "Unable to strip … libopencv_java4.so". AGP no encuentra la versión de NDK que espera y empaqueta las librerías nativas sin recortar. Solo afecta al tamaño.
-- [ ] *Hecho:* la app se instala en el POCO desde Android Studio y muestra "OpenCV 4.14.0 cargado". **← lo compruebas tú.**
+- [x] *Hecho:* la app se instala en el POCO desde Android Studio y muestra "OpenCV 4.14.0 cargado" (comprobado el 2026-11-25; tag `h0`).
 
 **[lab]**
 - [x] `.venv` con Python 3.13 y `lab/requirements.txt` (numpy, opencv-python 4.14, scikit-image, scikit-learn, matplotlib, pytest, ipykernel, nbstripout). Se usa `ipykernel` en vez de jupyter completo, porque los notebooks se abren desde VS Code.
@@ -72,31 +72,61 @@ Notas de este PC:
 
 ## Hito 1 — Detección de caras con YuNet + pixelado ⛔ D1
 
-**[lab] Prueba en el PC** (opcional, pero recomendado como primer paso: se itera en segundos)
-- [ ] `lab/explore/yunet_webcam.py`: YuNet con la webcam o con un vídeo, más el pixelado. Con teclas para cambiar el umbral de puntuación y la resolución de detección. Sirve para ver dónde falla YuNet antes de tocar Android.
-- [ ] `lab/anon/pixelate.py` en NumPy.
-	- *Tests:* el valor es constante dentro de cada bloque, la media se conserva y las cajas que se salen de la imagen se recortan.
+**[lab] Prueba en el PC**
+- [x] `lab/explore/yunet_webcam.py`: YuNet con la webcam (`python lab/explore/yunet_webcam.py`) o con un vídeo (pasándolo como argumento), más el pixelado.
+	- Teclas: `+`/`-` cambian el umbral, `d` la resolución de detección y `b` muestra las cajas, los puntos y la puntuación de cada cara, dibujados sobre la imagen ya pixelada.
+	- Usa el mismo ONNX y los mismos parámetros que la app. No escribe nada a disco.
+- [x] `lab/anon/boxes.py`: gemelo de `Geometry.kt`, con los mismos casos de test en los dos lados.
+- [x] `lab/anon/pixelate.py`: la media por bloques hecha a mano con `np.add.reduceat`.
+	- *Tests:* cada bloque queda de un solo valor; no toca nada fuera de la región; conserva la media; región de 1 píxel; y **coincide (±1) con los dos `resize` de la app** cuando el tamaño es múltiplo del número de bloques.
+- [x] `config.py` con los mismos parámetros que `Config.kt`. Un test compara los dos ficheros.
 
 **[and]**
-- [ ] `camera/`:
-	- `ImageAnalysis` a 640×480 con `KEEP_ONLY_LATEST`;
-	- permiso de cámara;
-	- `FrameConverter` (YUV → RGBA, respetando `rowStride`/`pixelStride`, con rotación y espejo);
+- [x] `camera/`:
+	- `ImageAnalysis` a 640×480 con `KEEP_ONLY_LATEST` y permiso de cámara;
 	- botón para cambiar entre la cámara frontal y la trasera.
-- [ ] `render/SurfaceRenderer`: pinta solo los fotogramas procesados. Si hay una excepción, no pinta nada.
-- [ ] `detect/YuNetFaceDetector`:
-	- copia el ONNX a `filesDir`;
-	- `setInputSize` con la resolución de detección;
-	- convierte la salida N×15 a `Detection`.
-- [ ] `anonymize/Pixelator`: `INTER_AREA` + `INTER_NEAREST`, con margen y recorte a los bordes.
-- [ ] `Pipeline.kt`: RGBA → reducir → BGR → detectar → reescalar cajas → pixelar.
-- [ ] `render/DebugOverlay`: fps y ms por etapa, más un control de depuración para el umbral de puntuación y la resolución de detección.
-- [ ] *Tests JUnit (Kotlin puro):* escalado de cajas, margen, recorte a los bordes, espejado de coordenadas.
-- [ ] *Hecho:* en el POCO, con las dos cámaras, todas las caras salen pixeladas en todos los fotogramas que se muestran, a ≥ 30 fps (o lo que se consiga, anotado aquí).
+	- **Decisión:** CameraX entrega el fotograma ya en RGBA y derecho (`OUTPUT_IMAGE_FORMAT_RGBA_8888` + `setOutputImageRotationEnabled`), con la conversión en código nativo. `FrameConverter` solo copia el fotograma (quitando el relleno de cada fila, `copyRows`) y lo espeja con la cámara frontal.
+	- Como la imagen se espeja *antes* de detectar, no hace falta espejar coordenadas.
+- [x] `render/SurfaceRenderer`: pinta solo los fotogramas procesados, en una `SurfaceView` con `lockHardwareCanvas`, centrados y sin recortar. Si falla cualquier paso, el fotograma no se pinta.
+- [x] `detect/YuNetFaceDetector`:
+	- crea el detector con el ONNX copiado a `filesDir` (`Assets.kt`);
+	- ajusta `setInputSize` a la resolución de detección;
+	- convierte la salida N×15 a `Detection`. Si la salida tiene un formato inesperado, lanza una excepción y el fotograma no se pinta.
+- [x] `anonymize/Pixelator`: `INTER_AREA` + `INTER_NEAREST`, escribiendo directamente sobre la región de la imagen.
+- [x] `Pipeline.kt`: RGBA → reducir → BGR → detectar en **cada** fotograma → reescalar cajas → margen → pixelar.
+- [x] Botón "Depuración": muestra fps y ms por etapa (`render/FrameStats`), y abre un panel con el umbral de YuNet (deslizador) y la resolución de detección (240/320/480/640).
+- [x] *Tests JUnit (Kotlin puro), 14 en total:*
+	- geometría: tamaño de detección, escalado, margen, redondeo hacia fuera, recorte a los bordes, número de bloques y encaje en pantalla;
+	- `copyRows`: con y sin relleno, y con la última fila sin relleno.
+- [x] *Hecho:* el pipeline funciona en el POCO con las dos cámaras (comprobado el 2026-11-26). Observaciones, con los valores por defecto (umbral 0,5, detección a 320 px):
+	- No se han visto falsos positivos.
+	- **Muchos falsos negativos con caras lejanas.**
+	- **El pixelado parpadea.** En los fotogramas en que YuNet no detecta una cara, esa cara se ve: es una fuga.
+	- Las dos cosas pasan al H2.
 
 ---
 
-## Hito 2 — Tracker v1 (persistencia fail-closed)
+## Hito 2 — Tracker v1 y caras lejanas
+
+Sale de lo observado en el H1: el pixelado parpadea y las caras lejanas casi no se detectan.
+
+### 2a. Caras lejanas: medir primero (5 minutos en el POCO, con "Depuración")
+
+Por qué fallan (cálculo aproximado):
+- En vertical, la cámara del POCO abarca ~55° de ancho en 480 px.
+- Una cara de 15 cm mide ~25 px a 3 m y ~15 px a 5 m.
+- Detectando a 320 px se reduce todo a la mitad: ~12 px a 3 m, por debajo de lo que YuNet detecta bien (~20 px).
+
+- [x] Medir los fps con la detección a 480 y a 640 px (640 = sin reducir) y elegir el valor por defecto.
+	- POCO, 2026-11-26: **480 px → 30 fps; 640 px → 24 fps.**
+	- Por defecto **640**: el recall manda y 24 fps es aceptable. Si las etapas siguientes (grabación, NCC, ORB) bajan de ~20 fps, se reconsidera 480.
+	- A 640 ya no se hace el `resize` previo a la detección.
+- [ ] Bajar el umbral (0,3–0,4) y quedarse con el más bajo que no dé falsos positivos.
+- [ ] Si aún no basta, decidir entre:
+	- (a) capturar a 1280×960 y detectar a resolución completa en cada fotograma, si los fps lo aguantan;
+	- (b) capturar a 1280×960 y detectar por mosaicos: la imagen entera reducida en cada fotograma, más **un** mosaico a resolución completa por fotograma, por turnos. El tracker mantiene tapadas las caras lejanas entre visita y visita. ⚠ Una cara lejana que entra en plano puede tardar hasta N fotogramas en detectarse (N = número de mosaicos). Toca el principio 2: decidirlo antes.
+
+### 2b. Tracker v1 (persistencia fail-closed): corrige el parpadeo
 
 **[and]**
 - [ ] `track/` en Kotlin puro:

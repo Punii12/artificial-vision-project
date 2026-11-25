@@ -1,5 +1,10 @@
 <resources>
     <string name="app_name">Outis</string>
-    <string name="opencv_loaded">OpenCV %1$s cargado</string>
     <string name="opencv_failed">No se pudo cargar OpenCV</string>
+    <string name="camera_permission_denied">Outis necesita la cámara para funcionar.\nDale permiso en los ajustes de la app.</string>
+    <string name="camera_error">No se pudo abrir la cámara</string>
+    <string name="switch_camera">Cambiar cámara</string>
+    <string name="debug">Depuración</string>
+    <string name="threshold_label">Umbral YuNet: %1$.2f</string>
+    <string name="detect_size">Detección: %1$d px</string>
 </resources>

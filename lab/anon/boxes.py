@@ -1,0 +1,52 @@
+"""Utilidades de cajas. Gemelo de android/.../geom/Geometry.kt: mismas fórmulas y mismos casos de test.
+
+Una caja es una tupla (x, y, w, h) en coordenadas continuas de píxel.
+Un rectángulo de píxeles es (left, top, right, bottom), con right y bottom excluidos.
+"""
+
+import math
+
+
+def round_half_up(v: float) -> int:
+    """Como Float.roundToInt() de Kotlin (los empates suben). El round() de Python redondea al par."""
+    return math.floor(v + 0.5)
+
+
+def scale_box(box, sx: float, sy: float):
+    x, y, w, h = box
+    return (x * sx, y * sy, w * sx, h * sy)
+
+
+def expand_box(box, margin: float):
+    """Amplía cada lado `margin` veces el tamaño de la caja: 0,25 → 1,5× de ancho y de alto."""
+    x, y, w, h = box
+    return (x - margin * w, y - margin * h, w * (1 + 2 * margin), h * (1 + 2 * margin))
+
+
+def pixel_rect(box, image_w: int, image_h: int):
+    """Rectángulo de píxeles que contiene la caja, redondeando HACIA FUERA y recortado a la imagen.
+
+    Devuelve None si queda vacío.
+    """
+    x, y, w, h = box
+    left = max(0, math.floor(x))
+    top = max(0, math.floor(y))
+    right = min(image_w, math.ceil(x + w))
+    bottom = min(image_h, math.ceil(y + h))
+    if right > left and bottom > top:
+        return (left, top, right, bottom)
+    return None
+
+
+def detection_size(frame_w: int, frame_h: int, long_side: int):
+    """Tamaño (w, h) de la imagen de detección: el lado largo pasa a `long_side`. Nunca amplía."""
+    scale = min(1.0, long_side / max(frame_w, frame_h))
+    return (max(1, round_half_up(frame_w * scale)), max(1, round_half_up(frame_h * scale)))
+
+
+def block_counts(w: int, h: int, blocks: int):
+    """Bloques (nx, ny) para pixelar w×h con bloques casi cuadrados y `blocks` en el lado largo."""
+    block = max(w, h) / blocks
+    nx = min(max(1, round_half_up(w / block)), w)
+    ny = min(max(1, round_half_up(h / block)), h)
+    return (nx, ny)

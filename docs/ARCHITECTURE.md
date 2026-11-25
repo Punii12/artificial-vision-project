@@ -52,8 +52,8 @@ tapar = (todas las detecciones de este fotograma, estén asociadas a un track o 
 ### 3.1 Captura → proceso → pantalla
 
 ```
-CameraX ImageAnalysis  (640×480, YUV_420_888, STRATEGY_KEEP_ONLY_LATEST, un hilo de análisis)
-  └─► FrameConverter: YUV → Mat RGBA, rotado según rotationDegrees y espejado si es la cámara frontal
+CameraX ImageAnalysis  (640×480, RGBA_8888 ya rotado por CameraX, STRATEGY_KEEP_ONLY_LATEST, un hilo de análisis)
+  └─► FrameConverter: copia a un Mat RGBA propio (sin el relleno de cada fila); espeja con la cámara frontal
         └─► Pipeline.process(rgba): Mat RGBA anonimizado
               ├─► SurfaceView: se pinta desde el propio hilo de análisis (lockCanvas)
               └─► si se graba: Surface de MediaRecorder (lockHardwareCanvas), mismo bitmap
@@ -63,10 +63,10 @@ CameraX ImageAnalysis  (640×480, YUV_420_888, STRATEGY_KEEP_ONLY_LATEST, un hil
 - Si `Pipeline.process` lanza una excepción, ese fotograma no se pinta. Nunca se pinta el fotograma crudo como alternativa.
 - `KEEP_ONLY_LATEST` descarta fotogramas si el proceso va lento. No es una fuga, porque un fotograma descartado tampoco se muestra.
 - **Primero se rota y luego se hace todo lo demás.** Detección, tracker, pixelado y dibujo trabajan en el mismo sistema de coordenadas. La única transformación entre la detección y el pixelado es un cambio de escala de 320×240 a 640×480, y esa función tiene tests. Un error de coordenadas taparía el sitio equivocado, que es la forma más tonta de tener una fuga.
-- **Conversión de formato:**
-	- Para mostrar hace falta RGBA.
-	- YuNet necesita BGR a la resolución de detección: se reduce el RGBA y se convierte.
-	- Alternativa que hay que medir: `OUTPUT_IMAGE_FORMAT_RGBA_8888` de CameraX, que hace la conversión YUV → RGBA por nosotros.
+- **Conversión de formato (decidido en el H1):**
+	- CameraX entrega RGBA ya rotado (`OUTPUT_IMAGE_FORMAT_RGBA_8888` + `setOutputImageRotationEnabled(true)`); la conversión y el giro los hace en código nativo.
+	- Para YuNet, el RGBA se reduce a la resolución de detección y se pasa a BGR.
+	- Si algún día la conversión pesa en el overlay ("conv"), la alternativa es pedir YUV y sacar el gris del plano Y.
 
 ### 3.2 Decisiones de la app
 
@@ -85,13 +85,14 @@ CameraX ImageAnalysis  (640×480, YUV_420_888, STRATEGY_KEEP_ONLY_LATEST, un hil
 ### 3.3 Paquetes (`dev.outis`)
 
 ```
-camera/      CameraController (CameraX), FrameConverter (YUV → RGBA, rotación, espejo)
+camera/      CameraController (CameraX), FrameConverter (ImageProxy RGBA → Mat, espejo), copyRows (Kotlin puro)
 detect/      FaceDetector (interfaz), Detection, YuNetFaceDetector,
              [hito 4] HaarFaceDetector, HogFaceDetector, ClassicFaceDetector (unión + NMS)
-track/       Box, Track, Tracker (Kotlin puro), [hito 4] NccRelocalizer, CameraMotion (ORB + RANSAC)
+geom/        Box, IntRect, IntSize, Geometry (Kotlin puro; gemelo de lab/anon/boxes.py)
+track/       [hito 2] Track, Tracker (Kotlin puro), [hito 4] NccRelocalizer, CameraMotion (ORB + RANSAC)
 anonymize/   Pixelator
-render/      SurfaceRenderer, DebugOverlay (fps, ms por etapa, ids de track)
-record/      Recorder (MediaRecorder + Surface → MediaStore)
+render/      SurfaceRenderer (dibuja el fotograma y el overlay), FrameStats (fps y ms por etapa)
+record/      [hito 3] Recorder (MediaRecorder + Surface → MediaStore)
 ui/          MainActivity
 Pipeline.kt  Config.kt  Assets.kt (copia el ONNX y las XML de assets/ a filesDir, porque OpenCV necesita una ruta de fichero)
 ```
