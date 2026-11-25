@@ -39,12 +39,15 @@ Proyecto personal (hobby), inspirado en un proyecto de Visión Artificial de 3.�
 
 | Parte | Tecnología | Para qué |
 |---|---|---|
-| **`android/`** | Kotlin, CameraX (`ImageAnalysis`), OpenCV para Android (Maven Central, ≥ 4.10), Views + `SurfaceView` | El producto. Es el **único pipeline completo**. |
+| **`android/`** | Kotlin, AGP 9 (Kotlin integrado), CameraX (`ImageAnalysis`), OpenCV **4.14** para Android (Maven Central), Views + `SurfaceView` | El producto. Es el **único pipeline completo**. |
 | **`lab/`** | Python 3.13, NumPy, OpenCV, scikit-image, scikit-learn, pytest, notebooks | Implementar los métodos clásicos desde cero, entrenar los SVM y probar ideas rápido en el PC (YuNet funciona igual en Python). |
 
 - **Un solo pipeline.** Vive en la app; `lab/` no lo duplica.
 - **De `lab/` a la app:** `lab/export/` escribe los modelos entrenados en `models/` y se copian a `assets/models/`. Cada fichero lleva dentro sus parámetros (por ejemplo, la geometría del HOG), así que no se duplican a mano.
 - **(Opcional) De la app a `lab/`:** un modo "procesar vídeo" que guarda en un JSON las cajas tapadas en cada fotograma, para medir fugas en el PC (§7).
+- **Misma versión de OpenCV en los dos lados:** 4.14 (`android/gradle/libs.versions.toml` y `lab/requirements.txt`; lo comprueba un test).
+	- No pasar a 5.x: en OpenCV 5, `CascadeClassifier` y `HOGDescriptor` salieron del módulo principal.
+- **Compilar desde la terminal:** `JAVA_HOME` del sistema apunta a un JDK 8, así que se usa el de Android Studio solo para el comando: `JAVA_HOME="$LOCALAPPDATA/Programs/Android Studio/jbr" ./gradlew …`, dentro de `android/`.
 - **Rendimiento objetivo:** ≥ 30 fps a 640×480 en el POCO X5 Pro (mínimo aceptable: 15 fps).
 - **Resolución de detección:** reducida (320×240 por defecto, configurable). Las cajas se reescalan a la resolución de salida.
 

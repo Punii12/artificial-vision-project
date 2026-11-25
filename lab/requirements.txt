@@ -1,0 +1,13 @@
+# Entorno de lab/ (Python 3.13). Instalar con:  .venv\Scripts\python -m pip install -r lab/requirements.txt
+
+numpy>=2.2
+# Misma versión mayor y menor que OpenCV en la app (android/gradle/libs.versions.toml).
+# No pasar a 5.x: CascadeClassifier y HOGDescriptor salieron del módulo principal.
+opencv-python>=4.14,<4.15
+scikit-image>=0.25
+scikit-learn>=1.6
+matplotlib>=3.9
+
+pytest>=8.3
+ipykernel          # notebooks desde VS Code
+nbstripout         # quita las salidas de los notebooks antes de llegar a git

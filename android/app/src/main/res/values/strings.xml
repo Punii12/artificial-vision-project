@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Outis</string>
+    <string name="opencv_loaded">OpenCV %1$s cargado</string>
+    <string name="opencv_failed">No se pudo cargar OpenCV</string>
+</resources>

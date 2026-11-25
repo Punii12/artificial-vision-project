@@ -1,0 +1,41 @@
+# --- Datos y modelos propios: nunca a git (pueden contener caras o matrículas reales) ---
+/data/
+/models/
+android/app/src/main/assets/models/
+
+# Vídeos e imágenes sueltas (por si se cuelan fuera de data/)
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.3gp
+*.webm
+
+# --- Python ---
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# --- Android / Gradle ---
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/captures/
+android/.externalNativeBuild/
+android/.cxx/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# --- IDE / SO ---
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

@@ -10,9 +10,10 @@ Leyenda: **[and]** Android · **[lab]** Python · **[datos]** grabar u obtener d
 
 ## 0. Decisiones pendientes
 
-**D1. Descargar YuNet** · bloquea el H1
-`face_detection_yunet_2023mar.onnx`, del repositorio opencv_zoo de GitHub: unos 230 KB y licencia MIT.
-→ Propuesta: descargarlo y subirlo a git en `android/app/src/main/assets/`. No contiene datos personales.
+**D1. Descargar YuNet** · ✅ resuelta
+`face_detection_yunet_2023mar.onnx`, descargado de opencv_zoo:
+- 232 589 bytes; sha256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`;
+- guardado como `android/app/src/main/assets/yunet.onnx`, junto a su licencia MIT (`yunet_LICENSE.txt`).
 
 **D2. Datos para entrenar el HOG+SVM de caras** · bloquea el H4b
 - Positivas: recortes de WIDER FACE (train) o de LFW.
@@ -38,20 +39,34 @@ Notas de este PC:
 - Python 3.13.5 (`C:\Python313`). Le faltan `opencv-python` y `pytest`.
 
 **[repo]**
-- [ ] `.gitignore` con `data/`, `models/`, `assets/models/`, vídeos, `.venv/`, `__pycache__/` y lo de Android (`build/`, `.gradle/`, `local.properties`, `.idea/`, `*.apk`).
-- [ ] `nbstripout --install`.
+- [x] `.gitignore` con `data/`, `models/`, `assets/models/`, vídeos, `.venv/`, `__pycache__/` y lo de Android (`build/`, `.gradle/`, `local.properties`, `.idea/`, `*.apk`).
+- [x] `nbstripout --install`. Es configuración local del clon (`.git/config`), así que hay que repetirlo si se clona el repo en otro PC.
 
 **[and]**
-- [ ] Proyecto en `android/` con la plantilla "Empty Views Activity": Kotlin, Gradle con KTS, paquete `dev.outis`, nombre de la app **Outis**, minSdk 26 y targetSdk/compileSdk = el SDK estable más alto instalado.
-- [ ] Dependencias: CameraX (`camera-core`, `camera-camera2`, `camera-lifecycle`), OpenCV desde Maven Central (≥ 4.10) y ViewBinding. Solo la ABI `arm64-v8a`.
-- [ ] `OpenCVLoader.initLocal()` al arrancar, mostrando la versión de OpenCV en pantalla.
-- [ ] Orientación fija en vertical.
-- [ ] *Hecho:* `gradlew assembleDebug` compila desde la terminal, y la app se instala en el POCO (desde Android Studio o con `adb`) y muestra "OpenCV x.y cargado".
+- [x] Proyecto en `android/` (escrito a mano con la misma estructura que la plantilla "Empty Views Activity"):
+	- Kotlin y Gradle con KTS;
+	- paquete `dev.outis` y nombre de la app **Outis**;
+	- minSdk 26, compileSdk/targetSdk 37.
+- [x] Versiones: AGP 9.5.2, Gradle 9.9.2 y Kotlin 2.4.21, las mismas que ya funcionan con el Android Studio 2026.2 de este PC. Con AGP 9, Kotlin va integrado y no hace falta el plugin `kotlin-android` en el módulo.
+- [x] Dependencias:
+	- CameraX 1.7.0 (`camera-core`, `camera-camera2`, `camera-lifecycle`);
+	- **OpenCV 4.14.0** desde Maven Central;
+	- `activity-ktx` 1.13.0 (`ComponentActivity`, sin AppCompat);
+	- ViewBinding.
+	- Solo la ABI `arm64-v8a`. La APK de depuración pesa ~31 MB.
+	- *Nota:* OpenCV 4.14 y no la 5.1, porque en la 5 `CascadeClassifier` y `HOGDescriptor` salieron del módulo principal (están en contrib, `xobjdetect`).
+- [x] `OpenCVLoader.initLocal()` al arrancar, mostrando la versión de OpenCV en pantalla.
+- [x] Orientación fija en vertical.
+- [x] Icono provisional: una "O" pixelada.
+- [x] `gradlew testDebugUnitTest assembleDebug` compila desde la terminal. La primera vez tarda ~6 min (descarga de dependencias); después, ~10 s.
+	- *Aviso conocido, inofensivo:* "Unable to strip … libopencv_java4.so". AGP no encuentra la versión de NDK que espera y empaqueta las librerías nativas sin recortar. Solo afecta al tamaño.
+- [ ] *Hecho:* la app se instala en el POCO desde Android Studio y muestra "OpenCV 4.14.0 cargado". **← lo compruebas tú.**
 
 **[lab]**
-- [ ] `.venv` con Python 3.13 y `lab/requirements.txt` (numpy, opencv-python, scikit-image, scikit-learn, matplotlib, pytest, jupyter, nbstripout).
-- [ ] `lab/anon/` se puede importar desde los tests. `lab/anon/config.py` creado (vacío por ahora).
-- [ ] *Hecho:* `pytest` se ejecuta sin errores.
+- [x] `.venv` con Python 3.13 y `lab/requirements.txt` (numpy, opencv-python 4.14, scikit-image, scikit-learn, matplotlib, pytest, ipykernel, nbstripout). Se usa `ipykernel` en vez de jupyter completo, porque los notebooks se abren desde VS Code.
+- [x] `pyproject.toml` en la raíz con la configuración de pytest: `lab/` en el path y marcador `data`.
+- [x] `lab/anon/config.py` con las rutas, incluido `YUNET_MODEL`, que apunta al mismo ONNX que usa la app.
+- [x] *Hecho:* `pytest` pasa 2 tests: OpenCV de `lab/` = OpenCV de la app, y YuNet carga y no ve caras en una imagen lisa.
 
 ---
 

@@ -1,0 +1,9 @@
+# Solo configuración de herramientas: lab/ no es un paquete instalable.
+
+[tool.pytest.ini_options]
+testpaths = ["lab/tests"]
+pythonpath = ["lab"]
+addopts = "-ra"
+markers = [
+    "data: necesita datos reales en data/ (se salta si no existe)",
+]

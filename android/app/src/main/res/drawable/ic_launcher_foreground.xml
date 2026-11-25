@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Una "O" pixelada (5×5 bloques de 8 unidades) centrada en la zona segura de 66 dp del icono adaptativo. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M42,34h24v8h-24z M42,66h24v8h-24z M34,42h8v24h-8z M66,42h8v24h-8z" />
+</vector>

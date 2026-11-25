@@ -74,9 +74,10 @@ CameraX ImageAnalysis  (640×480, YUV_420_888, STRATEGY_KEEP_ONLY_LATEST, un hil
 |---|---|
 | **Kotlin** | Es el lenguaje por defecto de Android; la documentación y los ejemplos de CameraX y MediaPipe están en Kotlin. Rinde igual que Java, porque el trabajo pesado lo hace OpenCV en C++. |
 | **Views + `SurfaceView`**, no Compose | Una pantalla que se repinta 30 veces por segundo se controla mejor con una `SurfaceView`. La interfaz es mínima: unos pocos botones. |
-| **OpenCV desde Maven Central** (≥ 4.10) | Sin importar el SDK a mano. Se inicializa con `OpenCVLoader.initLocal()`. |
+| **OpenCV 4.14 desde Maven Central** | Sin importar el SDK a mano. Se inicializa con `OpenCVLoader.initLocal()`. Se queda en 4.x porque en la 5.x Haar y HOG pasaron a contrib. |
+| **`ComponentActivity`, sin AppCompat ni Material** | No los necesitamos; usamos el tema de la plataforma y una dependencia menos. |
 | **Solo `arm64-v8a`** | El POCO X5 Pro es arm64, y la APK pesa mucho menos. |
-| **minSdk 26, targetSdk = el compileSdk estable más alto instalado** | Cubre prácticamente todos los móviles actuales. El POCO X5 Pro salió con Android 12 y se ha actualizado después, así que queda cubierto de sobra. |
+| **minSdk 26, compileSdk/targetSdk 37** | Cubre prácticamente todos los móviles actuales. El POCO X5 Pro salió con Android 12 y se ha actualizado después, así que queda cubierto de sobra. |
 | **Orientación fija en vertical** en la v1 | Simplifica la rotación. Se puede abrir más adelante. |
 | **Lógica en Kotlin puro** (cajas, IoU, NMS, tracker, estados, escalado) | Se testea con JUnit en el PC, sin móvil y sin OpenCV. OpenCV solo aparece en los bordes (conversión, detectores, pixelado). |
 | **Sin audio** en la grabación v1 | La voz también identifica. Se decidirá más adelante. |
@@ -145,7 +146,9 @@ lab/tests/     tests con imágenes sintéticas
 
 ### Modelos de terceros (en git, en `assets/`)
 
-- `yunet.onnx`: `face_detection_yunet_2023mar.onnx` de opencv_zoo, con licencia MIT (~230 KB).
+- `yunet.onnx`: `face_detection_yunet_2023mar.onnx` de opencv_zoo, con licencia MIT (en `yunet_LICENSE.txt`).
+	- 232 589 bytes; sha256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`.
+	- `lab/` usa este mismo fichero (`config.YUNET_MODEL`).
 - `cascades/*.xml`: las cascadas Haar de OpenCV, con licencia BSD.
 
 ### (Opcional) Medición
