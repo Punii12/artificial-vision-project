@@ -32,7 +32,7 @@ tapar = (todas las detecciones de este fotograma, estén asociadas a un track o 
 ```
 
 - Una detección se tapa **en el mismo fotograma** en que aparece, sin esperar a crear ni asociar su track.
-- Un track perdido sigue tapado durante `MAX_AGE`, con un margen que crece en cada fotograma. Así cubre la cara aunque se haya movido.
+- Un track perdido sigue tapado durante `MAX_AGE`. Su caja sigue moviéndose a la velocidad que traía la cara, sin cambiar de tamaño, para cubrirla aunque se haya movido.
 - Toda caja se amplía `ANON_MARGIN` antes de pixelar.
 - Mientras no existan el gesto ni la lista blanca, ningún track llega a `VISIBLE`, de modo que se tapa todo.
 
@@ -117,19 +117,23 @@ El modo de detección (YuNet o clásico) se cambia con un interruptor en la inte
 
 ```
 Tracker.update(detecciones en coordenadas del fotograma) → qué se tapa (cajas con el margen ya aplicado)
-  1. greedyIouMatch(cajas de los tracks, detecciones, TRACK_IOU_MIN)
-  2. track asociado   → caja = su detección, misses = 0
-     track sin pareja → misses + 1; si misses > TRACK_MAX_AGE, se borra
-     detección libre  → track nuevo
-  3. tapar = detecciones.expanded(ANON_MARGIN)
-           ∪ tracks perdidos.expanded(ANON_MARGIN + TRACK_MARGIN_GROWTH · misses)
+  1. predicción: última detección + v · (misses + 1)          (velocidad constante, mismo tamaño)
+  2. greedyIouMatch(cajas predichas, detecciones, TRACK_IOU_MIN)
+  3. track asociado   → v ← v + α · (desplazamiento del centro / (misses + 1) − v); caja = su detección; misses = 0
+     track sin pareja → misses + 1 (su caja pasa a ser la predicha); si misses > TRACK_MAX_AGE, se borra
+     detección libre  → track nuevo, con v = 0
+  4. tapar = detecciones.expanded(ANON_MARGIN)
+           ∪ tracks perdidos: caja predicha.expanded(ANON_MARGIN)
 ```
+
+α = `TRACK_VELOCITY_SMOOTHING` (0,5): media exponencial, para que el temblor de las cajas de YuNet no se convierta en velocidad.
 
 - **Coordenadas del fotograma completo**, no de la imagen de detección. Así, cambiar la resolución de detección desde "Depuración" no descoloca los tracks.
 - **Se cuenta en fotogramas procesados, no en tiempo.** Si baja el ritmo, un track perdido dura más tiempo, que es el lado seguro. Los fotogramas que descarta `KEEP_ONLY_LATEST` no cuentan, pero tampoco se muestran.
-- **Un track perdido no se mueve:** se queda en su última caja y el margen crece de forma lineal. Predecir su posición es cosa de la v2 (NCC) y la v3 (homografía).
-- **La asociación usa la última caja detectada**, no la ampliada. Si la cara se ha movido demasiado mientras estaba perdida, se abre un track nuevo; el viejo sigue tapado hasta `TRACK_MAX_AGE`, así que no hay fuga, solo un id nuevo.
-- **No hace falta que un track se confirme** en varios fotogramas antes de taparlo (el `min_hits` de SORT): toda detección se tapa desde el primer fotograma. A cambio, un falso positivo deja un recuadro pixelado ~0,5 s, que se acepta por el principio 2.
+- **Un track perdido se mueve a velocidad constante y no crece.** Al principio se quedaba quieto en su última caja y el margen crecía 0,05 por fotograma durante 15 fotogramas. De cerca acababa tapando casi toda la pantalla, así que se cambió (2026-11-26) por la predicción a velocidad constante y `TRACK_MAX_AGE` = 5. Si la cara frena o gira mientras está perdida, la predicción se pasa de largo, pero en 5 fotogramas el error es pequeño. La v2 (NCC) y la v3 (homografía) afinarán esa predicción.
+- **La asociación usa la caja predicha**, no la ampliada ni la última detectada. Así, una cara rápida o que vuelve tras unos fotogramas perdida conserva su track. Si aun así no casa, se abre un track nuevo; el viejo sigue tapado hasta `TRACK_MAX_AGE`, así que no hay fuga, solo un id nuevo.
+- **La velocidad se mide entre detecciones.** Si un track vuelve tras k fotogramas perdido, el desplazamiento se divide entre k + 1. Si se dividiera entre 1, la velocidad saldría multiplicada.
+- **No hace falta que un track se confirme** en varios fotogramas antes de taparlo (el `min_hits` de SORT): toda detección se tapa desde el primer fotograma. A cambio, un falso positivo deja un recuadro pixelado ~0,2 s, que se acepta por el principio 2.
 - Si un recuadro de un track perdido se solapa con una detección, se pixelan los dos. La zona común se pixela dos veces, y sigue siendo una media por bloques.
 
 ---

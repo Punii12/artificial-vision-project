@@ -61,7 +61,7 @@ CameraX ImageAnalysis (YUV 640×480, KEEP_ONLY_LATEST)
         ├─► caras, en CADA fotograma: YuNet (por defecto) | modo clásico: Haar ∪ HOG+SVM propio
         └─► [más adelante] matrículas, cada M fotogramas
   ▼
-[tracker] v1: asociación por IoU + persistencia fail-closed
+[tracker] v1: asociación por IoU + persistencia fail-closed a velocidad constante
           v2: + relocalización por NCC              (temas 5, 6)
           v3: + predicción con homografía ORB+RANSAC (tema 6)
   ▼
@@ -100,12 +100,12 @@ Todo ocurre en el mismo sistema de coordenadas: se rota **antes** de detectar. E
 	- Cascadas Haar frontal y de perfil, y la de perfil también sobre la imagen espejada, porque solo detecta un lado. `scaleFactor` 1,1–1,2 y `minNeighbors` 2–3.
 	- ∪ HOG+SVM propio: ventana de 64×64, celdas de 8×8, bloques de 2×2 y 9 bins, con *hard negative mining*. Se exporta como `[w…, b]` para `HOGDescriptor.setSVMDetector`.
 	- NMS con IoU 0,3 sobre la unión.
-- **Margen:** antes de pixelar, la caja se amplía `ANON_MARGIN` (≈ 0,2–0,3 de su tamaño).
+- **Margen:** antes de pixelar, la caja se amplía `ANON_MARGIN` (≈ 0,15 de su tamaño por lado). Con 0,25, de cerca tapaba casi toda la pantalla.
 
 ### 5.2 Tracker
 - **v1:**
 	- Las detecciones se asocian a los tracks por IoU, de forma greedy.
-	- Un track que no se detecta sigue tapado durante `MAX_AGE` (≈ 0,5 s), con un margen que crece en cada fotograma. Pasado ese tiempo, se borra.
+	- Un track que no se detecta sigue tapado durante `MAX_AGE` (5 fotogramas, ≈ 0,2 s). Mientras tanto, su caja se mueve a la velocidad estimada de la cara y no cambia de tamaño. Pasado ese tiempo, se borra.
 - **v2 (NCC):**
 	- Cada track guarda una plantilla en gris.
 	- Se busca en una ventana de 2× el tamaño alrededor de la predicción.

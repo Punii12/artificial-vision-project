@@ -40,22 +40,28 @@ object Config {
 
     /**
      * Fotogramas seguidos que un track puede pasar sin detección y seguir tapado. Al siguiente se borra.
-     * Se cuentan fotogramas procesados, no tiempo: 15 ≈ 0,5 s a 30 fps y ≈ 0,6 s a 24 fps
-     * (si baja el ritmo, el track dura más tiempo, que es el lado seguro).
+     * Se cuentan fotogramas procesados, no tiempo: 5 ≈ 0,2 s a 24 fps (si baja el ritmo, el track dura
+     * más tiempo, que es el lado seguro). Basta para que YuNet vuelva a encontrar la cara.
+     * Antes eran 15 con un margen que crecía en cada fotograma: de cerca acababa tapando casi toda la pantalla.
      */
-    const val TRACK_MAX_AGE = 15
+    const val TRACK_MAX_AGE = 5
 
     /**
-     * Lo que crece el margen de un track perdido por cada fotograma sin detección, sumado a ANON_MARGIN
-     * (fracción del tamaño de la caja, por lado). Cubre que la cara se haya movido desde la última detección.
-     * Con 0,05 y TRACK_MAX_AGE = 15, el último fotograma tapa 0,25 + 0,75 = 1 → 3× de ancho y de alto.
+     * Mientras un track está perdido, su caja sigue moviéndose a la velocidad estimada de la cara,
+     * sin cambiar de tamaño. Esa velocidad (px por fotograma) es una media exponencial de lo que se ha
+     * desplazado la caja entre detecciones; este es el peso de la medida nueva. Con 1 se usaría solo la
+     * última medida, que sigue antes a la cara pero tiembla con el ruido de YuNet; con valores más bajos,
+     * la velocidad es más suave pero tarda más en ajustarse.
      */
-    const val TRACK_MARGIN_GROWTH = 0.05f
+    const val TRACK_VELOCITY_SMOOTHING = 0.5f
 
     // --- Anonimización ---
 
-    /** Cada lado de la caja crece esta fracción de su tamaño antes de pixelar (0,25 → 1,5× de ancho y de alto). */
-    const val ANON_MARGIN = 0.25f
+    /**
+     * Cada lado de la caja crece esta fracción de su tamaño antes de pixelar (0,15 → 1,3× de ancho y de alto).
+     * Con 0,25 (1,5×), una cara cercana dejaba tapado casi todo el ancho de la pantalla.
+     */
+    const val ANON_MARGIN = 0.15f
 
     /** Bloques en el lado largo de la zona pixelada. Pocos, para que sea irreversible (principio 5). */
     const val PIXELATE_BLOCKS = 8

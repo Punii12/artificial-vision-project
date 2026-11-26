@@ -122,7 +122,7 @@ Por qué fallan (cálculo aproximado):
 	- Por defecto **640**: el recall manda y 24 fps es aceptable. Si las etapas siguientes (grabación, NCC, ORB) bajan de ~20 fps, se reconsidera 480.
 	- A 640 ya no se hace el `resize` previo a la detección.
 - [ ] Bajar el umbral (0,3–0,4) y quedarse con el más bajo que no dé falsos positivos.
-	- Mejor probarlo ya con el tracker (2b): ahora un falso positivo no dura un fotograma, sino que deja un recuadro pixelado `TRACK_MAX_AGE` fotogramas (~0,5 s).
+	- Mejor probarlo ya con el tracker (2b): ahora un falso positivo no dura un fotograma, sino que deja un recuadro pixelado `TRACK_MAX_AGE` fotogramas (~0,2 s).
 - [ ] Si aún no basta, decidir entre:
 	- (a) capturar a 1280×960 y detectar a resolución completa en cada fotograma, si los fps lo aguantan;
 	- (b) capturar a 1280×960 y detectar por mosaicos: la imagen entera reducida en cada fotograma, más **un** mosaico a resolución completa por fotograma, por turnos. El tracker mantiene tapadas las caras lejanas entre visita y visita. ⚠ Una cara lejana que entra en plano puede tardar hasta N fotogramas en detectarse (N = número de mosaicos). Toca el principio 2: decidirlo antes.
@@ -134,11 +134,12 @@ Por qué fallan (cálculo aproximado):
 	- `Box.iou` en `geom/`, con su gemelo `iou` en `lab/anon/boxes.py` y los mismos casos de test;
 	- asociación greedy por IoU (`greedyIouMatch`, `TRACK_IOU_MIN` = 0,3);
 	- `Track` con id, caja, edad y fallos seguidos (`misses`);
-	- `TRACK_MAX_AGE` = 15 fotogramas, con un margen que crece `TRACK_MARGIN_GROWTH` = 0,05 por fotograma perdido;
+	- ~~`TRACK_MAX_AGE` = 15 fotogramas, con un margen que crece `TRACK_MARGIN_GROWTH` = 0,05 por fotograma perdido~~ → de cerca acababa tapando casi toda la pantalla. Ahora es `TRACK_MAX_AGE` = 5 y el track perdido se mueve a velocidad constante, sin crecer (`TRACK_VELOCITY_SMOOTHING` = 0,5). También `ANON_MARGIN` pasa de 0,25 a 0,15 (2026-11-26);
 	- `Tracker.update` devuelve directamente qué se tapa (ARCHITECTURE §2).
-- [x] Integrado en `Pipeline` (etapa "trk" en el overlay). Con "Depuración", cada track se dibuja con su id sobre lo que se está tapando: verde si se ha detectado en ese fotograma y naranja si está perdido ("#3 perdido 4/15"). Se dibuja en el lienzo de la pantalla, no en el fotograma, así que no acabará en la grabación.
-- [x] *Tests JUnit con secuencias sintéticas* (25 en total en la app):
-	- si la detección desaparece k fotogramas, la cara sigue tapada, con un margen creciente y el mismo id;
+- [x] Integrado en `Pipeline` (etapa "trk" en el overlay). Con "Depuración", cada track se dibuja con su id sobre lo que se está tapando: verde si se ha detectado en ese fotograma y naranja si está perdido ("#3 perdido 4/5"). Se dibuja en el lienzo de la pantalla, no en el fotograma, así que no acabará en la grabación.
+- [x] *Tests JUnit con secuencias sintéticas* (26 en total en la app):
+	- si una cara quieta deja de detectarse k fotogramas, sigue tapada en su sitio, sin crecer y con el mismo id;
+	- si una cara en movimiento deja de detectarse (dos veces), se tapa donde predice su velocidad y el recuadro no crece;
 	- al volver a detectarse, conserva el id y vuelve al margen normal;
 	- una detección nueva se tapa en su mismo fotograma;
 	- pasado `MAX_AGE`, el track se borra;
@@ -146,7 +147,7 @@ Por qué fallan (cálculo aproximado):
 	- dos caras que se cruzan, con una oculta dos fotogramas: conservan su id y están tapadas en todos los fotogramas;
 	- asociación: gana el IoU más alto, una detección no va a dos tracks y por debajo del umbral no se asocia.
 - [ ] *Hecho:* girando la cabeza o pasando la mano por delante, la cara no parpadea sin tapar. **← lo compruebas tú.**
-	- Si se queda corto (la cara se escapa del recuadro naranja antes de volver a detectarse), subir `TRACK_MARGIN_GROWTH`; si los recuadros fantasma duran demasiado, bajar `TRACK_MAX_AGE`. Anotar aquí los valores.
+	- Si se queda corto (la cara se escapa del recuadro naranja antes de volver a detectarse), probar a subir `TRACK_MAX_AGE` o `TRACK_VELOCITY_SMOOTHING` (la predicción sigue antes los cambios de velocidad); si el recuadro naranja tiembla o se pasa de largo, bajar `TRACK_VELOCITY_SMOOTHING`. Anotar aquí los valores.
 
 ---
 

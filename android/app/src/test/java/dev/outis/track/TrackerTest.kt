@@ -11,9 +11,8 @@ import org.junit.Test
 class TrackerTest {
 
     private val margin = 0.25f
-    private val growth = 0.1f
     private val maxAge = 3
-    private fun tracker() = Tracker(iouMin = 0.3f, maxAge = maxAge, anonMargin = margin, marginGrowth = growth)
+    private fun tracker() = Tracker(iouMin = 0.3f, maxAge = maxAge, anonMargin = margin, velocitySmoothing = 0.5f)
 
     private val face = Box(100f, 100f, 60f, 60f)
 
@@ -33,18 +32,39 @@ class TrackerTest {
     }
 
     @Test
-    fun `si la deteccion desaparece k fotogramas la cara sigue tapada con margen creciente`() {
+    fun `una cara quieta que deja de detectarse sigue tapada en su sitio y sin crecer`() {
         val tr = tracker()
         tr.update(listOf(face))
         val id = tr.idOf(face)
-        var previous = face.expanded(margin)
         for (k in 1..maxAge) {
-            val box = tr.update(emptyList()).single()
-            assertEquals(face.expanded(margin + growth * k), box)
-            assertTrue("el margen crece en cada fotograma", box.covers(previous) && box.w > previous.w)
+            assertEquals(listOf(face.expanded(margin)), tr.update(emptyList()))
             assertEquals(k, tr.tracks.single().misses)
             assertEquals(id, tr.tracks.single().id)
-            previous = box
+        }
+    }
+
+    @Test
+    fun `una cara en movimiento que deja de detectarse se tapa donde predice su velocidad`() {
+        // 12 px por fotograma hacia la derecha. Sin predicción, tras 3 fotogramas perdida la cara estaría
+        // 36 px más allá de su última caja, más de lo que cubre el margen (0,25 × 60 = 15 px).
+        // Se pierde dos veces: la segunda comprueba que la velocidad medida a través del primer hueco
+        // (3 fotogramas entre detecciones) sigue siendo la buena.
+        val tr = tracker()
+        val hidden = (10..11) + (16..18)
+        val size = face.expanded(margin)
+        var id = 0
+        for (f in 0..18) {
+            val truth = face.copy(x = face.x + 12f * f)
+            val cover = tr.update(if (f in hidden) emptyList() else listOf(truth))
+
+            val box = cover.single()
+            assertTrue("cara sin tapar en el fotograma $f", box.covers(truth))
+            assertEquals("el recuadro no crece (fotograma $f)", size.w, box.w, 1e-3f)
+            assertEquals(size.h, box.h, 1e-3f)
+            if (f in hidden) {
+                assertEquals("la predicción se desvía en el fotograma $f", truth.x, tr.tracks.single().box.x, 1f)
+            }
+            if (f == 0) id = tr.tracks.single().id else assertEquals(id, tr.tracks.single().id)
         }
     }
 
