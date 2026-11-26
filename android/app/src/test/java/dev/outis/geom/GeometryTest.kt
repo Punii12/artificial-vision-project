@@ -59,15 +59,24 @@ class GeometryTest {
 
     @Test
     fun `blockCounts da bloques cuadrados con N en el lado largo`() {
-        assertEquals(IntSize(8, 8), Geometry.blockCounts(100, 100, 8))
-        assertEquals(IntSize(4, 8), Geometry.blockCounts(50, 100, 8))
-        assertEquals(IntSize(8, 5), Geometry.blockCounts(160, 100, 8))
+        assertEquals(IntSize(8, 8), Geometry.blockCounts(100, 100, 8, 1f))
+        assertEquals(IntSize(4, 8), Geometry.blockCounts(50, 100, 8, 1f))
+        assertEquals(IntSize(8, 5), Geometry.blockCounts(160, 100, 8, 1f))
     }
 
     @Test
     fun `blockCounts nunca da mas bloques que pixeles`() {
-        assertEquals(IntSize(3, 2), Geometry.blockCounts(3, 2, 8))
-        assertEquals(IntSize(1, 1), Geometry.blockCounts(1, 1, 8))
+        assertEquals(IntSize(3, 2), Geometry.blockCounts(3, 2, 8, 1f))
+        assertEquals(IntSize(1, 1), Geometry.blockCounts(1, 1, 8, 1f))
+    }
+
+    @Test
+    fun `blockCounts con bloque minimo da menos bloques a las regiones pequenas`() {
+        assertEquals(IntSize(8, 4), Geometry.blockCounts(200, 100, 8, 8f))   // bloques de 25 px: el mínimo no cambia nada
+        assertEquals(IntSize(4, 4), Geometry.blockCounts(32, 32, 8, 8f))     // saldrían de 4 px → bloques de 8
+        assertEquals(IntSize(5, 3), Geometry.blockCounts(40, 20, 8, 8f))     // 20 / 8 = 2,5 → 3
+        assertEquals(IntSize(2, 2), Geometry.blockCounts(12, 12, 8, 8f))
+        assertEquals(IntSize(1, 1), Geometry.blockCounts(4, 4, 8, 8f))       // más pequeña que un bloque
     }
 
     @Test

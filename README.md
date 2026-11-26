@@ -7,7 +7,7 @@ Es un proyecto personal. Por defecto usa un detector moderno (**YuNet**, una CNN
 Cómo funciona:
 - **Tapa por defecto.** Ante la duda, se pixela.
 - **La pantalla solo muestra fotogramas ya procesados.** Si un fotograma falla, no se muestra.
-- **El vídeo original nunca se guarda.**
+- **El vídeo original nunca se guarda.** Lo que se graba es lo mismo que se ve en pantalla, ya anonimizado.
 - **Pixelado con pocos bloques**, para que no se pueda revertir.
 
 El plan y el estado de cada hito están en [`docs/TASKS.md`](docs/TASKS.md). El diseño, en [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
@@ -42,6 +42,7 @@ models/    modelos entrenados por nosotros (fuera de git)
 
 Dentro de la app:
 - **Cambiar cámara** alterna entre la trasera y la frontal.
+- **Grabar** guarda en `Movies/Outis` un MP4 sin audio con lo mismo que se ve en pantalla, ya pixelado. Mientras graba, arriba aparece un cronómetro rojo. Necesita Android 10 o superior; en versiones anteriores el botón no aparece.
 - **Depuración** muestra los fps y el tiempo de cada etapa, y abre un panel para cambiar el umbral de YuNet y la resolución de detección. También dibuja lo que se está tapando con el número de cada track: en verde si la cara se ha detectado en ese fotograma y en naranja si se ha perdido y se sigue tapando por si acaso.
 
 ### Compilar desde la terminal

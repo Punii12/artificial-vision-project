@@ -55,8 +55,9 @@ tapar = (todas las detecciones de este fotograma, estén asociadas a un track o 
 CameraX ImageAnalysis  (640×480, RGBA_8888 ya rotado por CameraX, STRATEGY_KEEP_ONLY_LATEST, un hilo de análisis)
   └─► FrameConverter: copia a un Mat RGBA propio (sin el relleno de cada fila); espeja con la cámara frontal
         └─► Pipeline.process(rgba): Mat RGBA anonimizado
-              ├─► SurfaceView: se pinta desde el propio hilo de análisis (lockCanvas)
-              └─► si se graba: Surface de MediaRecorder (lockHardwareCanvas), mismo bitmap
+              └─► FrameBitmap: un solo Bitmap por fotograma
+                    ├─► SurfaceView: se pinta desde el propio hilo de análisis (lockHardwareCanvas), + overlay de depuración
+                    └─► si se graba: Surface de MediaRecorder (EGL + GLES 2), el mismo bitmap, sin overlay
 ```
 
 - **Ni `Preview` ni `VideoCapture` de CameraX** (principios 3 y 4).
@@ -91,8 +92,9 @@ detect/      FaceDetector (interfaz), Detection, YuNetFaceDetector,
 geom/        Box (con iou), IntRect, IntSize, Geometry (Kotlin puro; gemelo de lab/anon/boxes.py)
 track/       Track, Tracker, greedyIouMatch (Kotlin puro), [hito 4] NccRelocalizer, CameraMotion (ORB + RANSAC)
 anonymize/   Pixelator
-render/      SurfaceRenderer (dibuja el fotograma y el overlay), FrameStats (fps y ms por etapa), DebugOverlay
-record/      [hito 3] Recorder (MediaRecorder + Surface → MediaStore)
+render/      FrameBitmap (Mat → Bitmap, uno por fotograma), SurfaceRenderer (dibuja el fotograma y el overlay),
+             FrameStats (fps y ms por etapa), DebugOverlay
+record/      Recorder (MediaRecorder + Surface → MediaStore, Movies/Outis), EglFrameWriter (Bitmap → Surface con EGL)
 ui/          MainActivity
 Pipeline.kt  Config.kt  Assets.kt (copia el ONNX y las XML de assets/ a filesDir, porque OpenCV necesita una ruta de fichero)
 ```
@@ -109,7 +111,8 @@ El modo de detección (YuNet o clásico) se cambia con un interruptor en la inte
 ### 3.4 Pixelado
 
 - Se recorta la caja con margen, ajustada a los bordes de la imagen.
-- Se reduce a `PIXELATE_BLOCKS × PIXELATE_BLOCKS` con `INTER_AREA`, que hace la media de cada bloque.
+- Se reduce con `INTER_AREA`, que hace la media de cada bloque, a `PIXELATE_BLOCKS` bloques en el lado largo (bloques casi cuadrados).
+- **Bloque mínimo:** si así los bloques medirían menos de `PIXELATE_MIN_BLOCK_PX` (8 px), se usan bloques de ese tamaño y, por tanto, menos bloques. Afecta a las caras lejanas: una de ~25 px (~32 px con el margen) queda en 4×4 bloques de 8 px, en vez de 8×8 bloques de 4 px que casi no se distinguían de la cara sin tapar. El pixelado solo se hace más grueso, nunca más fino (`Geometry.blockCounts` ≡ `lab/anon/boxes.py::block_counts`).
 - Se vuelve a ampliar con `INTER_NEAREST`.
 - Equivale a `lab/anon/pixelate.py`, que lo implementa a mano con NumPy.
 
@@ -135,6 +138,35 @@ Tracker.update(detecciones en coordenadas del fotograma) → qué se tapa (cajas
 - **La velocidad se mide entre detecciones.** Si un track vuelve tras k fotogramas perdido, el desplazamiento se divide entre k + 1. Si se dividiera entre 1, la velocidad saldría multiplicada.
 - **No hace falta que un track se confirme** en varios fotogramas antes de taparlo (el `min_hits` de SORT): toda detección se tapa desde el primer fotograma. A cambio, un falso positivo deja un recuadro pixelado ~0,2 s, que se acepta por el principio 2.
 - Si un recuadro de un track perdido se solapa con una detección, se pixelan los dos. La zona común se pixela dos veces, y sigue siendo una media por bloques.
+
+### 3.6 Grabación (decidido en el H3)
+
+```
+botón Grabar ─► (hilo de análisis) Recorder.start(tamaño del último fotograma)
+                  MediaStore: Movies/Outis/outis_AAAAMMDD_HHMMSS.mp4, con IS_PENDING = 1 (oculto)
+                  MediaRecorder: VideoSource.SURFACE, MPEG_4 + H.264, sin audio
+cada fotograma ─► FrameBitmap ─► pantalla ─► Recorder.draw(el mismo bitmap) ─► EglFrameWriter ─► Surface del codificador
+botón Parar / salir de la app / error ─► Recorder.stop ─► IS_PENDING = 0 (aparece en la galería)
+```
+
+- **Solo entra en el vídeo lo que ya ha pasado por el pipeline** (principios 3 y 4): el mismo `Bitmap` que va a la pantalla, pintado después de `Pipeline.process`. Si el pipeline falla en un fotograma, ese fotograma no se pinta ni se graba. No se usa `VideoCapture` de CameraX.
+- **El overlay de depuración y el indicador de grabación no acaban en el vídeo.** El overlay se pinta solo en el lienzo de la pantalla y el indicador es una vista encima de la `SurfaceView`.
+- **Se pinta con EGL + OpenGL ES 2 (`EglFrameWriter`), no con `Surface.lockHardwareCanvas`.**
+	- El bitmap se sube como textura y se pinta en un rectángulo.
+	- La marca de tiempo se fija con `eglPresentationTimeANDROID`.
+	- **Por qué:** en el POCO, el `Canvas` por hardware (hwui) activa las marcas de tiempo de los fotogramas en la `Surface` del codificador. El codificador H.264 del fabricante (proceso `media.codec`, OMX) se cae con SIGBUS en `getFrameTimestamps`, y la app aborta con `DEAD_OBJECT` nada más pulsar "Grabar" (visto el 2026-11-26). EGL directo no hace esa consulta; es como lo hace todo el mundo (Grafika, ScreenRecord).
+	- `lockCanvas` por software tampoco vale: la documentación de `MediaCodec` avisa de que puede fallar con la `Surface` de entrada de un codificador.
+- **Todo ocurre en el hilo de análisis.** Los botones mandan a ese hilo empezar y parar, que se ejecutan entre fotograma y fotograma. Así, pintar, empezar y parar nunca se pisan, y no hace falta ningún cerrojo. Además, el contexto EGL queda ligado a ese hilo.
+- **Ritmo variable.** Cada fotograma lleva la marca de tiempo del momento en que se pinta, así que el vídeo dura lo mismo que la grabación, aunque el pipeline vaya a ~24 fps. `RECORD_FRAME_RATE` es solo orientativo para el codificador.
+- **Tamaño:** el del fotograma procesado (480×640 en vertical), redondeado a par. Si a mitad de grabación cambia (se cambia de cámara y la otra da otro tamaño), se encaja centrado y sin deformar, con bandas negras.
+- **Android 10 o superior** (API 29). `MediaStore` con `RELATIVE_PATH` e `IS_PENDING` no necesita permisos. En Android 8 y 9 haría falta `WRITE_EXTERNAL_STORAGE`, y no merece la pena para el POCO, así que en esas versiones no aparece el botón.
+- **Si algo falla:**
+	- Al empezar: se borra la entrada de `MediaStore` y se avisa.
+	- A mitad (falla el codificador o la `Surface`): se para y se guarda lo grabado hasta ese momento.
+	- Si no ha llegado ningún fotograma: `MediaRecorder.stop` lanza una excepción y se borra la entrada.
+	- Si la app muere a medias, el vídeo queda con `IS_PENDING` y Android lo borra solo pasado un tiempo. En cualquier caso, solo contiene fotogramas anonimizados.
+- **Al salir de la app** (`onStop`), se para y se guarda, porque la cámara deja de dar fotogramas.
+- **Sin tests JUnit:** todo depende de `MediaRecorder` y `MediaStore`. Se comprueba en el móvil.
 
 ---
 

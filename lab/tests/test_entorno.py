@@ -21,7 +21,7 @@ def test_opencv_misma_version_que_la_app():
 CONFIG_KT = config.REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "dev" / "outis" / "Config.kt"
 COMPARTIDOS = {
     "DETECT_LONG_SIDE", "DETECT_LONG_SIDE_OPTIONS", "YUNET_SCORE_THRESHOLD", "YUNET_NMS_THRESHOLD",
-    "YUNET_TOP_K", "ANON_MARGIN", "PIXELATE_BLOCKS",
+    "YUNET_TOP_K", "ANON_MARGIN", "PIXELATE_BLOCKS", "PIXELATE_MIN_BLOCK_PX",
 }
 
 

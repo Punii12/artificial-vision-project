@@ -65,4 +65,26 @@ object Config {
 
     /** Bloques en el lado largo de la zona pixelada. Pocos, para que sea irreversible (principio 5). */
     const val PIXELATE_BLOCKS = 8
+
+    /**
+     * Lado mínimo de un bloque, en píxeles del fotograma (640×480). En una cara lejana, 8 bloques por lado
+     * salían de 3–4 px: casi tantos bloques como píxeles tenía la cara, y el pixelado apenas se distinguía
+     * de la cara sin tapar. Si los bloques quedarían por debajo de este tamaño, se usan bloques de este
+     * tamaño y, por tanto, menos bloques: más grueso, nunca más fino.
+     */
+    const val PIXELATE_MIN_BLOCK_PX = 8f
+
+    // --- Grabación (ARCHITECTURE §3.6) ---
+
+    /** Carpeta dentro de Movies/ donde se guardan los vídeos. */
+    const val RECORD_FOLDER = "Outis"
+
+    /**
+     * Fotogramas por segundo que se le anuncian al codificador. Es orientativo: cada fotograma lleva la marca
+     * de tiempo del momento en que se pinta, así que el vídeo sale al ritmo real del pipeline (~24 fps).
+     */
+    const val RECORD_FRAME_RATE = 30
+
+    /** Bits por segundo del H.264. A 480×640 y ~24 fps, 4 Mbit/s da buena calidad (~30 MB por minuto). */
+    const val RECORD_BIT_RATE = 4_000_000
 }

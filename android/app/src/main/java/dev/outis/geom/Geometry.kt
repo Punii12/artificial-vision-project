@@ -61,9 +61,12 @@ object Geometry {
     /**
      * Número de bloques (en x e y) para pixelar un rectángulo w×h con bloques aproximadamente cuadrados
      * y `blocks` bloques en el lado largo. Nunca más bloques que píxeles.
+     *
+     * Si así los bloques medirían menos de `minBlock` píxeles (caras lejanas), se usan bloques de
+     * `minBlock` y, por tanto, menos bloques: el pixelado se hace más grueso, nunca más fino.
      */
-    fun blockCounts(w: Int, h: Int, blocks: Int): IntSize {
-        val block = max(w, h).toFloat() / blocks
+    fun blockCounts(w: Int, h: Int, blocks: Int, minBlock: Float): IntSize {
+        val block = max(max(w, h).toFloat() / blocks, minBlock)
         return IntSize(
             (w / block).roundToInt().coerceIn(1, w),
             (h / block).roundToInt().coerceIn(1, h),

@@ -7,4 +7,10 @@
     <string name="debug">Depuración</string>
     <string name="threshold_label">Umbral YuNet: %1$.2f</string>
     <string name="detect_size">Detección: %1$d px</string>
+    <string name="record_start">Grabar</string>
+    <string name="record_stop">Parar</string>
+    <string name="record_indicator">● REC %s</string>
+    <string name="record_saved">Vídeo guardado en Movies/Outis</string>
+    <string name="record_failed">No se pudo grabar el vídeo</string>
+    <string name="record_interrupted">La grabación se ha cortado por un error. Lo grabado está en Movies/Outis</string>
 </resources>

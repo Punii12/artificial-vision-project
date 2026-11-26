@@ -8,8 +8,6 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.view.SurfaceHolder
 import dev.outis.geom.Geometry
-import org.opencv.android.Utils
-import org.opencv.core.Mat
 
 /**
  * Pinta fotogramas YA ANONIMIZADOS en una SurfaceView. Es el único camino por el que
@@ -19,7 +17,6 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
 
     private val lock = Any()
     private var ready = false
-    private var bitmap: Bitmap? = null
     private val dst = Rect()
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -42,10 +39,8 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
     // surfaceDestroyed no vuelve hasta que termine el dibujo en curso (mismo lock).
     override fun surfaceDestroyed(h: SurfaceHolder) = synchronized(lock) { ready = false }
 
-    /** `rgba` debe estar anonimizado. `overlay`: lo de "Depuración" (o null). */
-    fun draw(rgba: Mat, overlay: DebugOverlay?) {
-        val bmp = bitmapFor(rgba.cols(), rgba.rows())
-        Utils.matToBitmap(rgba, bmp)
+    /** `bmp` debe estar anonimizado (FrameBitmap). `overlay`: lo de "Depuración" (o null). */
+    fun draw(bmp: Bitmap, overlay: DebugOverlay?) {
         synchronized(lock) {
             if (!ready) return
             val canvas = holder.lockHardwareCanvas() ?: return
@@ -77,12 +72,6 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
         overlay.lines.forEachIndexed { i, line ->
             canvas.drawText(line, TEXT_MARGIN_PX, TEXT_MARGIN_PX + (i + 1) * LINE_HEIGHT_PX, textPaint)
         }
-    }
-
-    private fun bitmapFor(w: Int, h: Int): Bitmap {
-        val current = bitmap
-        if (current != null && current.width == w && current.height == h) return current
-        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bitmap = it }
     }
 
     private companion object {

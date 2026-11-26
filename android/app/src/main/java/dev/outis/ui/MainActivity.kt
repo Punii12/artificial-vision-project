@@ -2,9 +2,13 @@ package dev.outis.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.widget.SeekBar
+import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.ImageProxy
@@ -20,8 +24,11 @@ import dev.outis.camera.CameraController
 import dev.outis.camera.FrameConverter
 import dev.outis.databinding.ActivityMainBinding
 import dev.outis.detect.YuNetFaceDetector
+import dev.outis.geom.IntSize
+import dev.outis.record.Recorder
 import dev.outis.render.DebugBox
 import dev.outis.render.DebugOverlay
+import dev.outis.render.FrameBitmap
 import dev.outis.render.FrameStats
 import dev.outis.render.Stage
 import dev.outis.render.SurfaceRenderer
@@ -41,9 +48,15 @@ class MainActivity : ComponentActivity() {
     private var pipeline: Pipeline? = null
     private var camera: CameraController? = null
 
+    // Solo se crea con Android 10 o superior (MediaStore sin permisos). Sin él, no hay botón de grabar.
+    // Se usa SOLO desde el hilo de análisis: empezar, pintar y parar nunca se pisan.
+    private var recorder: Recorder? = null
+
     // Solo los usa el hilo de análisis.
     private val converter = FrameConverter()
+    private val frameBitmap = FrameBitmap()
     private val stats = FrameStats()
+    private var lastFrameSize: IntSize? = null
 
     @Volatile
     private var debug = false
@@ -79,6 +92,9 @@ class MainActivity : ComponentActivity() {
             Log.e(TAG, "Error de cámara", e)
             showStatus(getString(R.string.camera_error))
         }
+        if (Recorder.isSupported) {
+            recorder = Recorder(this) { onAnalysisThread { stopRecording(interrupted = true) } }
+        }
         setupControls(yunet)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -88,9 +104,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Al salir de la app, la cámara deja de dar fotogramas: se cierra el vídeo con lo grabado hasta aquí.
+        onAnalysisThread { stopRecording(interrupted = false) }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
-        analysisExecutor.shutdown()
+        analysisExecutor.shutdown()   // lo que ya esté en cola (por ejemplo, parar la grabación) se ejecuta igual
     }
 
     /** Hilo de análisis: un fotograma de la cámara → anonimizado → pantalla. */
@@ -104,16 +126,89 @@ class MainActivity : ComponentActivity() {
 
             pipeline.process(rgba, stats)
             stats.threshold = detector?.scoreThreshold ?: 0f
+            lastFrameSize = IntSize(rgba.cols(), rgba.rows())
 
+            // El mismo bitmap anonimizado va a la pantalla y al vídeo. El overlay de depuración solo a la pantalla.
             t = System.nanoTime()
-            renderer.draw(rgba, if (debug) debugOverlay(pipeline) else null)
-            stats.mark(Stage.DRAW, t)
+            val frame = frameBitmap.from(rgba)
+            renderer.draw(frame, if (debug) debugOverlay(pipeline) else null)
+            t = stats.mark(Stage.DRAW, t)
+            recordFrame(frame)
+            stats.mark(Stage.RECORD, t)
             stats.frameDone()
         } catch (e: Exception) {
-            // Fail-closed: si algo falla, este fotograma NO se pinta. Nunca se muestra el crudo.
+            // Fail-closed: si algo falla, este fotograma NO se pinta ni se graba. Nunca se muestra el crudo.
             Log.e(TAG, "Fotograma descartado", e)
         }
     }
+
+    // --- Grabación: todo en el hilo de análisis, entre fotograma y fotograma ---
+
+    private fun onAnalysisThread(task: () -> Unit) {
+        if (recorder != null && !analysisExecutor.isShutdown) analysisExecutor.execute(task)
+    }
+
+    private fun recordFrame(frame: Bitmap) {
+        val rec = recorder ?: return
+        if (!rec.isRecording) return
+        try {
+            rec.draw(frame)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error pintando en la grabación", e)
+            stopRecording(interrupted = true)
+        }
+    }
+
+    private fun toggleRecording() {
+        val rec = recorder ?: return
+        if (rec.isRecording) return stopRecording(interrupted = false)
+        try {
+            val size = checkNotNull(lastFrameSize) { "Aún no ha llegado ningún fotograma" }
+            rec.start(size.width, size.height)
+            runOnUiThread { showRecording(true) }
+        } catch (e: Exception) {
+            Log.e(TAG, "No se pudo empezar a grabar", e)
+            runOnUiThread {
+                showRecording(false)
+                toast(R.string.record_failed)
+            }
+        }
+    }
+
+    private fun stopRecording(interrupted: Boolean) {
+        val rec = recorder ?: return
+        if (!rec.isRecording) return
+        val uri = try {
+            rec.stop()
+        } catch (e: Exception) {
+            Log.e(TAG, "No se pudo cerrar el vídeo", e)
+            null
+        }
+        val message = when {
+            uri == null -> R.string.record_failed
+            interrupted -> R.string.record_interrupted
+            else -> R.string.record_saved
+        }
+        runOnUiThread {
+            showRecording(false)
+            toast(message)
+        }
+    }
+
+    /** Hilo principal. */
+    private fun showRecording(recording: Boolean) {
+        binding.record.isEnabled = true
+        binding.record.text = getString(if (recording) R.string.record_stop else R.string.record_start)
+        binding.recordIndicator.isVisible = recording
+        if (recording) {
+            binding.recordIndicator.base = SystemClock.elapsedRealtime()
+            binding.recordIndicator.start()
+        } else {
+            binding.recordIndicator.stop()
+        }
+    }
+
+    private fun toast(@StringRes text: Int) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
     /** Hilo de análisis: estadísticas y, por cada track, lo que se está tapando con su id (naranja = perdido). */
     private fun debugOverlay(pipeline: Pipeline): DebugOverlay {
@@ -127,6 +222,13 @@ class MainActivity : ComponentActivity() {
 
     private fun setupControls(yunet: YuNetFaceDetector) {
         binding.switchCamera.setOnClickListener { camera?.switchCamera() }
+
+        binding.record.isVisible = recorder != null
+        binding.recordIndicator.format = getString(R.string.record_indicator)
+        binding.record.setOnClickListener {
+            binding.record.isEnabled = false   // hasta que el hilo de análisis haya empezado o parado
+            onAnalysisThread(::toggleRecording)
+        }
         binding.debugToggle.setOnClickListener {
             debug = !debug
             binding.debugPanel.isVisible = debug

@@ -54,11 +54,19 @@ def test_pixel_rect_none_si_la_caja_queda_fuera(box):
 
 
 def test_block_counts_bloques_cuadrados_con_n_en_el_lado_largo():
-    assert block_counts(100, 100, 8) == (8, 8)
-    assert block_counts(50, 100, 8) == (4, 8)
-    assert block_counts(160, 100, 8) == (8, 5)
+    assert block_counts(100, 100, 8, 1) == (8, 8)
+    assert block_counts(50, 100, 8, 1) == (4, 8)
+    assert block_counts(160, 100, 8, 1) == (8, 5)
 
 
 def test_block_counts_nunca_mas_bloques_que_pixeles():
-    assert block_counts(3, 2, 8) == (3, 2)
-    assert block_counts(1, 1, 8) == (1, 1)
+    assert block_counts(3, 2, 8, 1) == (3, 2)
+    assert block_counts(1, 1, 8, 1) == (1, 1)
+
+
+def test_block_counts_con_bloque_minimo_las_regiones_pequenas_tienen_menos_bloques():
+    assert block_counts(200, 100, 8, 8) == (8, 4)     # bloques de 25 px ≥ 8: el mínimo no cambia nada
+    assert block_counts(32, 32, 8, 8) == (4, 4)       # saldrían de 4 px → bloques de 8
+    assert block_counts(40, 20, 8, 8) == (5, 3)       # 20 / 8 = 2,5 → 3 (los empates suben, como en Kotlin)
+    assert block_counts(12, 12, 8, 8) == (2, 2)
+    assert block_counts(4, 4, 8, 8) == (1, 1)         # más pequeña que un bloque: un solo color

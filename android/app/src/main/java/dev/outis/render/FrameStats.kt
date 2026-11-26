@@ -10,6 +10,7 @@ enum class Stage(val label: String) {
     TRACK("trk"),
     PIXELATE("pix"),
     DRAW("dib"),
+    RECORD("rec"),
 }
 
 /**

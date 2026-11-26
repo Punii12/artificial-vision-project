@@ -11,6 +11,21 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!-- Indicador de grabación. Es una vista encima de la SurfaceView: no acaba en el vídeo. -->
+    <Chronometer
+        android:id="@+id/recordIndicator"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="16dp"
+        android:background="#99000000"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="4dp"
+        android:textColor="#FFFF3B30"
+        android:textSize="18sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/status"
         android:layout_width="wrap_content"
@@ -65,6 +80,13 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/switch_camera" />
+
+        <Button
+            android:id="@+id/record"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:text="@string/record_start" />
 
         <Button
             android:id="@+id/debugToggle"

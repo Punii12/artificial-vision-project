@@ -15,12 +15,17 @@ def block_edges(n_pixels: int, n_blocks: int) -> np.ndarray:
     return (np.arange(n_blocks + 1) * n_pixels) // n_blocks
 
 
-def pixelate(image: np.ndarray, rect, blocks: int = config.PIXELATE_BLOCKS) -> None:
+def pixelate(
+    image: np.ndarray,
+    rect,
+    blocks: int = config.PIXELATE_BLOCKS,
+    min_block: float = config.PIXELATE_MIN_BLOCK_PX,
+) -> None:
     """Pixela EN SITIO la región rect = (left, top, right, bottom) de `image` (gris o color)."""
     left, top, right, bottom = rect
     roi = image[top:bottom, left:right]          # es una vista: escribir en roi modifica image
     h, w = roi.shape[:2]
-    nx, ny = block_counts(w, h, blocks)
+    nx, ny = block_counts(w, h, blocks, min_block)
     xs = block_edges(w, nx)
     ys = block_edges(h, ny)
 

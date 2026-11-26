@@ -56,9 +56,13 @@ def detection_size(frame_w: int, frame_h: int, long_side: int):
     return (max(1, round_half_up(frame_w * scale)), max(1, round_half_up(frame_h * scale)))
 
 
-def block_counts(w: int, h: int, blocks: int):
-    """Bloques (nx, ny) para pixelar w×h con bloques casi cuadrados y `blocks` en el lado largo."""
-    block = max(w, h) / blocks
+def block_counts(w: int, h: int, blocks: int, min_block: float):
+    """Bloques (nx, ny) para pixelar w×h con bloques casi cuadrados y `blocks` en el lado largo.
+
+    Si así los bloques medirían menos de `min_block` píxeles (caras lejanas), se usan bloques de
+    `min_block` y, por tanto, menos bloques: el pixelado se hace más grueso, nunca más fino.
+    """
+    block = max(max(w, h) / blocks, min_block)
     nx = min(max(1, round_half_up(w / block)), w)
     ny = min(max(1, round_half_up(h / block)), h)
     return (nx, ny)

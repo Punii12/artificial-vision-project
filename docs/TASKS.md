@@ -110,6 +110,8 @@ Notas de este PC:
 
 Sale de lo observado en el H1: el pixelado parpadea y las caras lejanas casi no se detectan.
 
+> **Tag `h2` (2026-11-26), con tareas pendientes:** el umbral (2a), la decisión sobre las caras lejanas (2a) y la prueba en el móvil del parpadeo (2b) quedan sin marcar. Se pasa al H3 igualmente; se cierran cuando se prueben en el POCO. *(Después, durante el H3, se decidió lo de las caras lejanas: ver 2a.)*
+
 ### 2a. Caras lejanas: medir primero (5 minutos en el POCO, con "Depuración")
 
 Por qué fallan (cálculo aproximado):
@@ -123,7 +125,7 @@ Por qué fallan (cálculo aproximado):
 	- A 640 ya no se hace el `resize` previo a la detección.
 - [ ] Bajar el umbral (0,3–0,4) y quedarse con el más bajo que no dé falsos positivos.
 	- Mejor probarlo ya con el tracker (2b): ahora un falso positivo no dura un fotograma, sino que deja un recuadro pixelado `TRACK_MAX_AGE` fotogramas (~0,2 s).
-- [ ] Si aún no basta, decidir entre:
+- [x] Si aún no basta, decidir entre (a) y (b). **Decidido (2026-11-26): ninguna de las dos.** Las dos cuestan fps, y con la grabación ya se baja a ~20. Las caras lejanas siguen costando; se acepta. Las opciones eran:
 	- (a) capturar a 1280×960 y detectar a resolución completa en cada fotograma, si los fps lo aguantan;
 	- (b) capturar a 1280×960 y detectar por mosaicos: la imagen entera reducida en cada fotograma, más **un** mosaico a resolución completa por fotograma, por turnos. El tracker mantiene tapadas las caras lejanas entre visita y visita. ⚠ Una cara lejana que entra en plano puede tardar hasta N fotogramas en detectarse (N = número de mosaicos). Toca el principio 2: decidirlo antes.
 
@@ -153,14 +155,21 @@ Por qué fallan (cálculo aproximado):
 
 ## Hito 3 — Grabación del resultado
 
-**[and]**
-- [ ] `record/Recorder`:
+**[and]** (detalles y decisiones en ARCHITECTURE §3.6)
+- [x] `record/Recorder`:
 	- `MediaRecorder` con `VideoSource.SURFACE`, en MP4 H.264, al tamaño del fotograma procesado;
-	- se pinta en su Surface el mismo bitmap que va a la pantalla;
-	- el vídeo se guarda en `MediaStore` (Movies/Outis);
-	- sin audio.
-- [ ] Botón de grabar y parar, con un indicador.
-- [ ] *Hecho:* se graba un vídeo, se ve en la galería y en ningún fotograma aparece una cara sin pixelar.
+	- se pinta en su Surface el mismo bitmap que va a la pantalla (`render/FrameBitmap`: un solo `Bitmap` por fotograma para los dos);
+	- se pinta con EGL + GLES 2 (`record/EglFrameWriter`). *Nota (2026-11-26):* con `lockHardwareCanvas`, la app se cerraba nada más pulsar "Grabar", porque el codificador del POCO se cae cuando hwui le pide las marcas de tiempo de los fotogramas (ARCHITECTURE §3.6);
+	- el vídeo se guarda en `MediaStore` (Movies/Outis), oculto con `IS_PENDING` hasta que se para;
+	- sin audio;
+	- `RECORD_FRAME_RATE` = 30 (orientativo) y `RECORD_BIT_RATE` = 4 Mbit/s;
+	- empezar, pintar y parar se hacen en el hilo de análisis; al salir de la app se para y se guarda;
+	- necesita Android 10 (en versiones anteriores no aparece el botón).
+- [x] Botón "Grabar"/"Parar" y, mientras se graba, un cronómetro rojo "● REC" arriba. Ni el indicador ni el overlay de depuración acaban en el vídeo. Etapa "rec" en el overlay.
+- [x] *Hecho:* se graba un vídeo, se ve en la galería y en ningún fotograma aparece una cara sin pixelar. Comprobado en el POCO el 2026-11-26, después del cambio a EGL.
+	- **Grabando, los fps bajan a ~20** (antes ~24). Falta ver en el overlay cuánto se lleva la etapa "rec".
+	- Sin comprobar aún: grabar con "Depuración" activado (el vídeo no debe llevar ni los recuadros ni el texto), cambiar de cámara a mitad y salir de la app grabando.
+- [x] *Ajuste tras probarlo:* en las caras lejanas, el pixelado apenas se distinguía de la cara sin tapar (8 bloques de 3–4 px). Ahora hay un bloque mínimo, `PIXELATE_MIN_BLOCK_PX` = 8 px: una cara lejana queda con menos bloques y más gruesos (ARCHITECTURE §3.4). Está en los dos lados (`Geometry.blockCounts` y `lab/anon/boxes.py::block_counts`), con los mismos casos de test.
 
 ---
 

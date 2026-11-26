@@ -15,7 +15,10 @@ import org.opencv.imgproc.Imgproc
  * y volver a ampliar con INTER_NEAREST (cada bloque queda de un solo color).
  * Usa un Mat temporal propio: un Pixelator por hilo.
  */
-class Pixelator(private val blocks: Int = Config.PIXELATE_BLOCKS) {
+class Pixelator(
+    private val blocks: Int = Config.PIXELATE_BLOCKS,
+    private val minBlock: Float = Config.PIXELATE_MIN_BLOCK_PX,
+) {
 
     private val small = Mat()
 
@@ -23,7 +26,7 @@ class Pixelator(private val blocks: Int = Config.PIXELATE_BLOCKS) {
     fun pixelate(image: Mat, r: IntRect) {
         val roi = image.submat(r.top, r.bottom, r.left, r.right)
         try {
-            val n = Geometry.blockCounts(r.width, r.height, blocks)
+            val n = Geometry.blockCounts(r.width, r.height, blocks, minBlock)
             Imgproc.resize(roi, small, Size(n.width.toDouble(), n.height.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
             // `roi` ya tiene el tamaño y el tipo de salida, así que resize escribe directamente
             // en los píxeles de `image` (roi es una vista, no una copia).

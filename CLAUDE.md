@@ -29,6 +29,7 @@ Proyecto personal (hobby), inspirado en un proyecto de Visión Artificial de 3.�
 5. **Anonimización irreversible.**
 	- Se pixela con la media por bloques (box filter, tema 2).
 	- El tamaño se fija en **pocos bloques por lado** (≈ 6–8), no en píxeles, para que las caras pequeñas no queden con bloques diminutos.
+	- Además, ningún bloque mide menos de `PIXELATE_MIN_BLOCK_PX` (≈ 8 px a 640×480). Una cara lejana queda así con menos bloques y más gruesos: con 8 bloques de 3 px, apenas se distinguía de la cara sin tapar.
 	- No se usa un desenfoque gaussiano suave, porque se puede invertir en parte por deconvolución.
 6. **Nada de biometría persistente sin permiso.** Cuando existan, la galería del gesto vive solo en memoria y la lista blanca solo guarda a quien se haya dado de alta explícitamente, en el almacenamiento interno de la app.
 7. **En reconocimiento, el error grave es el falso positivo** (cuando exista). Destapar a un desconocido porque "se parece" a alguien es una fuga, así que el umbral se fija para un FAR muy bajo.

@@ -23,3 +23,4 @@ YUNET_TOP_K = 5000
 # --- Anonimización ---
 ANON_MARGIN = 0.15                           # cada lado crece esta fracción del tamaño de la caja (1,3×)
 PIXELATE_BLOCKS = 8                          # bloques en el lado largo (pocos → irreversible, principio 5)
+PIXELATE_MIN_BLOCK_PX = 8.0                  # pero ningún bloque por debajo de esto (caras lejanas: menos bloques)
