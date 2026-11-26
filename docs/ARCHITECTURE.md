@@ -88,10 +88,10 @@ CameraX ImageAnalysis  (640×480, RGBA_8888 ya rotado por CameraX, STRATEGY_KEEP
 camera/      CameraController (CameraX), FrameConverter (ImageProxy RGBA → Mat, espejo), copyRows (Kotlin puro)
 detect/      FaceDetector (interfaz), Detection, YuNetFaceDetector,
              [hito 4] HaarFaceDetector, HogFaceDetector, ClassicFaceDetector (unión + NMS)
-geom/        Box, IntRect, IntSize, Geometry (Kotlin puro; gemelo de lab/anon/boxes.py)
-track/       [hito 2] Track, Tracker (Kotlin puro), [hito 4] NccRelocalizer, CameraMotion (ORB + RANSAC)
+geom/        Box (con iou), IntRect, IntSize, Geometry (Kotlin puro; gemelo de lab/anon/boxes.py)
+track/       Track, Tracker, greedyIouMatch (Kotlin puro), [hito 4] NccRelocalizer, CameraMotion (ORB + RANSAC)
 anonymize/   Pixelator
-render/      SurfaceRenderer (dibuja el fotograma y el overlay), FrameStats (fps y ms por etapa)
+render/      SurfaceRenderer (dibuja el fotograma y el overlay), FrameStats (fps y ms por etapa), DebugOverlay
 record/      [hito 3] Recorder (MediaRecorder + Surface → MediaStore)
 ui/          MainActivity
 Pipeline.kt  Config.kt  Assets.kt (copia el ONNX y las XML de assets/ a filesDir, porque OpenCV necesita una ruta de fichero)
@@ -112,6 +112,25 @@ El modo de detección (YuNet o clásico) se cambia con un interruptor en la inte
 - Se reduce a `PIXELATE_BLOCKS × PIXELATE_BLOCKS` con `INTER_AREA`, que hace la media de cada bloque.
 - Se vuelve a ampliar con `INTER_NEAREST`.
 - Equivale a `lab/anon/pixelate.py`, que lo implementa a mano con NumPy.
+
+### 3.5 Tracker v1 (decidido en el H2)
+
+```
+Tracker.update(detecciones en coordenadas del fotograma) → qué se tapa (cajas con el margen ya aplicado)
+  1. greedyIouMatch(cajas de los tracks, detecciones, TRACK_IOU_MIN)
+  2. track asociado   → caja = su detección, misses = 0
+     track sin pareja → misses + 1; si misses > TRACK_MAX_AGE, se borra
+     detección libre  → track nuevo
+  3. tapar = detecciones.expanded(ANON_MARGIN)
+           ∪ tracks perdidos.expanded(ANON_MARGIN + TRACK_MARGIN_GROWTH · misses)
+```
+
+- **Coordenadas del fotograma completo**, no de la imagen de detección. Así, cambiar la resolución de detección desde "Depuración" no descoloca los tracks.
+- **Se cuenta en fotogramas procesados, no en tiempo.** Si baja el ritmo, un track perdido dura más tiempo, que es el lado seguro. Los fotogramas que descarta `KEEP_ONLY_LATEST` no cuentan, pero tampoco se muestran.
+- **Un track perdido no se mueve:** se queda en su última caja y el margen crece de forma lineal. Predecir su posición es cosa de la v2 (NCC) y la v3 (homografía).
+- **La asociación usa la última caja detectada**, no la ampliada. Si la cara se ha movido demasiado mientras estaba perdida, se abre un track nuevo; el viejo sigue tapado hasta `TRACK_MAX_AGE`, así que no hay fuga, solo un id nuevo.
+- **No hace falta que un track se confirme** en varios fotogramas antes de taparlo (el `min_hits` de SORT): toda detección se tapa desde el primer fotograma. A cambio, un falso positivo deja un recuadro pixelado ~0,5 s, que se acepta por el principio 2.
+- Si un recuadro de un track perdido se solapa con una detección, se pixelan los dos. La zona común se pixela dos veces, y sigue siendo una media por bloques.
 
 ---
 

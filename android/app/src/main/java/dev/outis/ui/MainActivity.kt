@@ -20,6 +20,8 @@ import dev.outis.camera.CameraController
 import dev.outis.camera.FrameConverter
 import dev.outis.databinding.ActivityMainBinding
 import dev.outis.detect.YuNetFaceDetector
+import dev.outis.render.DebugBox
+import dev.outis.render.DebugOverlay
 import dev.outis.render.FrameStats
 import dev.outis.render.Stage
 import dev.outis.render.SurfaceRenderer
@@ -104,13 +106,23 @@ class MainActivity : ComponentActivity() {
             stats.threshold = detector?.scoreThreshold ?: 0f
 
             t = System.nanoTime()
-            renderer.draw(rgba, if (debug) stats.lines() else null)
+            renderer.draw(rgba, if (debug) debugOverlay(pipeline) else null)
             stats.mark(Stage.DRAW, t)
             stats.frameDone()
         } catch (e: Exception) {
             // Fail-closed: si algo falla, este fotograma NO se pinta. Nunca se muestra el crudo.
             Log.e(TAG, "Fotograma descartado", e)
         }
+    }
+
+    /** Hilo de análisis: estadísticas y, por cada track, lo que se está tapando con su id (naranja = perdido). */
+    private fun debugOverlay(pipeline: Pipeline): DebugOverlay {
+        val tracker = pipeline.tracker
+        val boxes = tracker.tracks.map { t ->
+            val label = if (t.isLost) "#${t.id} perdido ${t.misses}/${Config.TRACK_MAX_AGE}" else "#${t.id}"
+            DebugBox(tracker.coverBox(t), label, t.isLost)
+        }
+        return DebugOverlay(stats.lines(), boxes)
     }
 
     private fun setupControls(yunet: YuNetFaceDetector) {

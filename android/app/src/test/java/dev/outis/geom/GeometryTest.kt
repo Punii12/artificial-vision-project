@@ -30,6 +30,17 @@ class GeometryTest {
     }
 
     @Test
+    fun `iou de cajas iguales, disjuntas, que se tocan, solapadas y contenidas`() {
+        val a = Box(0f, 0f, 10f, 10f)
+        assertEquals(1f, a.iou(a), 1e-6f)
+        assertEquals(0f, a.iou(Box(20f, 0f, 10f, 10f)), 1e-6f)
+        assertEquals(0f, a.iou(Box(10f, 0f, 10f, 10f)), 1e-6f)      // solo comparten un borde
+        assertEquals(1f / 3f, a.iou(Box(5f, 0f, 10f, 10f)), 1e-6f)  // 50 / (100 + 100 − 50)
+        assertEquals(0.25f, a.iou(Box(0f, 0f, 5f, 5f)), 1e-6f)      // 25 / 100
+        assertEquals(a.iou(Box(5f, 3f, 10f, 10f)), Box(5f, 3f, 10f, 10f).iou(a), 1e-6f)  // simétrico
+    }
+
+    @Test
     fun `toPixelRect redondea hacia fuera`() {
         assertEquals(IntRect(10, 20, 31, 41), Box(10.6f, 20.2f, 20.1f, 20.1f).toPixelRect(640, 480))
     }

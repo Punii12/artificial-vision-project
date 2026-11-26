@@ -7,6 +7,7 @@ enum class Stage(val label: String) {
     CONVERT("conv"),
     PREPARE("prep"),
     DETECT("det"),
+    TRACK("trk"),
     PIXELATE("pix"),
     DRAW("dib"),
 }
@@ -22,6 +23,8 @@ class FrameStats {
     private var lastFrameNs = 0L
 
     var faces = 0
+    var tracks = 0
+    var lostTracks = 0
     var detectSize = IntSize(0, 0)
     var threshold = 0f
 
@@ -45,6 +48,7 @@ class FrameStats {
         "%.1f fps".format(fps),
         Stage.entries.joinToString(" · ") { "${it.label} %.1f".format(stageMs[it.ordinal]) } + " ms",
         "$faces caras · det ${detectSize.width}×${detectSize.height} · umbral %.2f".format(threshold),
+        "$tracks tracks · $lostTracks perdidos",
     )
 
     private fun smooth(old: Float, new: Float) = if (old == 0f) new else old + SMOOTHING * (new - old)

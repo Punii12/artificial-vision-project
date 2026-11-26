@@ -2,7 +2,7 @@
 
 import pytest
 
-from anon.boxes import block_counts, detection_size, expand_box, pixel_rect, round_half_up, scale_box
+from anon.boxes import block_counts, detection_size, expand_box, iou, pixel_rect, round_half_up, scale_box
 
 
 def test_round_half_up_como_kotlin():
@@ -27,6 +27,16 @@ def test_scale_box():
 
 def test_expand_box_amplia_cada_lado_una_fraccion_del_tamano():
     assert expand_box((100, 100, 100, 200), 0.25) == (75, 50, 150, 300)
+
+
+def test_iou_de_cajas_iguales_disjuntas_que_se_tocan_solapadas_y_contenidas():
+    a = (0, 0, 10, 10)
+    assert iou(a, a) == pytest.approx(1)
+    assert iou(a, (20, 0, 10, 10)) == 0
+    assert iou(a, (10, 0, 10, 10)) == 0                      # solo comparten un borde
+    assert iou(a, (5, 0, 10, 10)) == pytest.approx(1 / 3)    # 50 / (100 + 100 − 50)
+    assert iou(a, (0, 0, 5, 5)) == pytest.approx(0.25)       # 25 / 100
+    assert iou(a, (5, 3, 10, 10)) == pytest.approx(iou((5, 3, 10, 10), a))  # simétrico
 
 
 def test_pixel_rect_redondea_hacia_fuera():

@@ -42,7 +42,7 @@ models/    modelos entrenados por nosotros (fuera de git)
 
 Dentro de la app:
 - **Cambiar cámara** alterna entre la trasera y la frontal.
-- **Depuración** muestra los fps y el tiempo de cada etapa, y abre un panel para cambiar el umbral de YuNet y la resolución de detección.
+- **Depuración** muestra los fps y el tiempo de cada etapa, y abre un panel para cambiar el umbral de YuNet y la resolución de detección. También dibuja lo que se está tapando con el número de cada track: en verde si la cara se ha detectado en ese fotograma y en naranja si se ha perdido y se sigue tapando por si acaso.
 
 ### Compilar desde la terminal
 

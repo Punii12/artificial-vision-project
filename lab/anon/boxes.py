@@ -23,6 +23,18 @@ def expand_box(box, margin: float):
     return (x - margin * w, y - margin * h, w * (1 + 2 * margin), h * (1 + 2 * margin))
 
 
+def iou(a, b) -> float:
+    """Intersección sobre unión, en [0, 1]. 0 si no se solapan (tocarse por un borde no cuenta)."""
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    iw = min(ax + aw, bx + bw) - max(ax, bx)
+    ih = min(ay + ah, by + bh) - max(ay, by)
+    if iw <= 0 or ih <= 0:
+        return 0.0
+    inter = iw * ih
+    return inter / (aw * ah + bw * bh - inter)
+
+
 def pixel_rect(box, image_w: int, image_h: int):
     """Rectángulo de píxeles que contiene la caja, redondeando HACIA FUERA y recortado a la imagen.
 

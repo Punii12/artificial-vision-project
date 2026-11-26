@@ -5,6 +5,7 @@ import dev.outis.detect.FaceDetector
 import dev.outis.geom.Geometry
 import dev.outis.render.FrameStats
 import dev.outis.render.Stage
+import dev.outis.track.Tracker
 import org.opencv.core.Mat
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
@@ -19,6 +20,9 @@ class Pipeline(private val detector: FaceDetector) {
 
     @Volatile
     var detectLongSide: Int = Config.DETECT_LONG_SIDE
+
+    /** Trabaja en coordenadas del fotograma completo: cambiar `detectLongSide` no afecta a los tracks. */
+    val tracker = Tracker()
 
     private val pixelator = Pixelator()
     private val small = Mat()
@@ -43,16 +47,23 @@ class Pipeline(private val detector: FaceDetector) {
         val detections = detector.detect(bgr)
         t = stats.mark(Stage.DETECT, t)
 
-        // 3. Se tapa toda detección: la única transformación es el cambio de escala al fotograma completo.
+        // 3. Tracker. La única transformación entre la detección y el fotograma es el cambio de escala.
         val sx = frameW.toFloat() / det.width
         val sy = frameH.toFloat() / det.height
-        for (d in detections) {
-            val rect = d.box.scaled(sx, sy).expanded(Config.ANON_MARGIN).toPixelRect(frameW, frameH)
+        val cover = tracker.update(detections.map { it.box.scaled(sx, sy) })
+        t = stats.mark(Stage.TRACK, t)
+
+        // 4. Se tapa lo que dice el tracker: las detecciones de este fotograma ∪ los tracks perdidos
+        //    que siguen vivos, con el margen ya aplicado (ARCHITECTURE §2).
+        for (box in cover) {
+            val rect = box.toPixelRect(frameW, frameH)
             if (rect != null) pixelator.pixelate(rgba, rect)
         }
         stats.mark(Stage.PIXELATE, t)
 
         stats.faces = detections.size
+        stats.tracks = tracker.tracks.size
+        stats.lostTracks = tracker.tracks.count { it.isLost }
         stats.detectSize = det
     }
 }

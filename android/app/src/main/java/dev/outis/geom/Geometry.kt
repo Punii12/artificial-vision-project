@@ -20,6 +20,15 @@ data class Box(val x: Float, val y: Float, val w: Float, val h: Float) {
     fun expanded(margin: Float) =
         Box(x - margin * w, y - margin * h, w * (1 + 2 * margin), h * (1 + 2 * margin))
 
+    /** Intersección sobre unión, en [0, 1]. 0 si no se solapan (tocarse por un borde no cuenta). */
+    fun iou(other: Box): Float {
+        val iw = min(right, other.right) - max(x, other.x)
+        val ih = min(bottom, other.bottom) - max(y, other.y)
+        if (iw <= 0f || ih <= 0f) return 0f
+        val inter = iw * ih
+        return inter / (w * h + other.w * other.h - inter)
+    }
+
     /**
      * Rectángulo de píxeles que contiene la caja, recortado a la imagen. Se redondea HACIA FUERA
      * para no dejar nunca medio píxel de cara sin tapar. Devuelve null si queda vacío.

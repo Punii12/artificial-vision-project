@@ -1,6 +1,7 @@
 package dev.outis.render
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
@@ -27,6 +28,8 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
         typeface = Typeface.MONOSPACE
         setShadowLayer(TEXT_SHADOW_PX, 0f, 0f, Color.BLACK)
     }
+    private val trackPaint = boxPaint(Color.GREEN)
+    private val lostPaint = boxPaint(LOST_COLOR)
 
     init {
         holder.addCallback(this)
@@ -39,8 +42,8 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
     // surfaceDestroyed no vuelve hasta que termine el dibujo en curso (mismo lock).
     override fun surfaceDestroyed(h: SurfaceHolder) = synchronized(lock) { ready = false }
 
-    /** `rgba` debe estar anonimizado. `overlay`: líneas de depuración (o null). */
-    fun draw(rgba: Mat, overlay: List<String>?) {
+    /** `rgba` debe estar anonimizado. `overlay`: lo de "Depuración" (o null). */
+    fun draw(rgba: Mat, overlay: DebugOverlay?) {
         val bmp = bitmapFor(rgba.cols(), rgba.rows())
         Utils.matToBitmap(rgba, bmp)
         synchronized(lock) {
@@ -51,12 +54,28 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
                 val r = Geometry.fitCenter(bmp.width, bmp.height, canvas.width, canvas.height)
                 dst.set(r.left, r.top, r.right, r.bottom)
                 canvas.drawBitmap(bmp, null, dst, imagePaint)
-                overlay?.forEachIndexed { i, line ->
-                    canvas.drawText(line, TEXT_MARGIN_PX, TEXT_MARGIN_PX + (i + 1) * LINE_HEIGHT_PX, textPaint)
-                }
+                if (overlay != null) drawOverlay(canvas, overlay, bmp.width, bmp.height)
             } finally {
                 holder.unlockCanvasAndPost(canvas)
             }
+        }
+    }
+
+    /** Cajas de los tracks (lo que se está tapando) y líneas de texto, sobre el lienzo, nunca sobre el fotograma. */
+    private fun drawOverlay(canvas: Canvas, overlay: DebugOverlay, imageW: Int, imageH: Int) {
+        val sx = dst.width().toFloat() / imageW
+        val sy = dst.height().toFloat() / imageH
+        canvas.save()
+        canvas.clipRect(dst)
+        for (b in overlay.boxes) {
+            val left = dst.left + b.box.x * sx
+            val top = dst.top + b.box.y * sy
+            canvas.drawRect(left, top, dst.left + b.box.right * sx, dst.top + b.box.bottom * sy, if (b.lost) lostPaint else trackPaint)
+            canvas.drawText(b.label, left + LABEL_INSET_PX, top + TEXT_SIZE_PX, textPaint)
+        }
+        canvas.restore()
+        overlay.lines.forEachIndexed { i, line ->
+            canvas.drawText(line, TEXT_MARGIN_PX, TEXT_MARGIN_PX + (i + 1) * LINE_HEIGHT_PX, textPaint)
         }
     }
 
@@ -71,5 +90,14 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
         const val TEXT_SHADOW_PX = 4f
         const val TEXT_MARGIN_PX = 24f
         const val LINE_HEIGHT_PX = 42f
+        const val BOX_STROKE_PX = 4f
+        const val LABEL_INSET_PX = 8f
+        const val LOST_COLOR = 0xFFFF9800.toInt()   // naranja
+
+        fun boxPaint(color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeWidth = BOX_STROKE_PX
+        }
     }
 }
