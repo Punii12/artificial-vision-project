@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import android.view.OrientationEventListener
 import android.widget.SeekBar
 import android.widget.Toast
 import androidx.annotation.StringRes
@@ -21,6 +22,7 @@ import dev.outis.Config
 import dev.outis.Pipeline
 import dev.outis.R
 import dev.outis.camera.CameraController
+import dev.outis.camera.DeviceRotation
 import dev.outis.camera.FrameConverter
 import dev.outis.databinding.ActivityMainBinding
 import dev.outis.detect.YuNetFaceDetector
@@ -60,6 +62,21 @@ class MainActivity : ComponentActivity() {
 
     @Volatile
     private var debug = false
+
+    /**
+     * Giro horario del móvil (0, 90, 180, 270), según el sensor. La interfaz está fija en vertical, pero el
+     * fotograma se endereza con este giro antes de detectar: en horizontal, YuNet no ve caras tumbadas.
+     */
+    @Volatile
+    private var deviceRotation = 0
+
+    private val orientationListener by lazy {
+        object : OrientationEventListener(this@MainActivity) {
+            override fun onOrientationChanged(orientation: Int) {
+                deviceRotation = DeviceRotation.quarterTurn(orientation, deviceRotation, Config.ROTATION_HYSTERESIS_DEG)
+            }
+        }
+    }
 
     private val requestCamera =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -104,6 +121,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (orientationListener.canDetectOrientation()) orientationListener.enable()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        orientationListener.disable()
+    }
+
     override fun onStop() {
         super.onStop()
         // Al salir de la app, la cámara deja de dar fotogramas: se cierra el vídeo con lo grabado hasta aquí.
@@ -120,8 +147,10 @@ class MainActivity : ComponentActivity() {
         val pipeline = pipeline ?: return image.close()
         try {
             var t = System.nanoTime()
+            // Se lee una sola vez: el giro con que se endereza el fotograma es el mismo con que se pinta.
+            val rotation = deviceRotation
             // Se copia el fotograma y se libera el ImageProxy cuanto antes, para que CameraX pueda seguir.
-            val rgba = image.use { converter.toRgba(it, mirror = camera?.isFront == true) }
+            val rgba = image.use { converter.toRgba(it, mirror = camera?.isFront == true, rotation = rotation) }
             stats.mark(Stage.CONVERT, t)
 
             pipeline.process(rgba, stats)
@@ -131,7 +160,7 @@ class MainActivity : ComponentActivity() {
             // El mismo bitmap anonimizado va a la pantalla y al vídeo. El overlay de depuración solo a la pantalla.
             t = System.nanoTime()
             val frame = frameBitmap.from(rgba)
-            renderer.draw(frame, if (debug) debugOverlay(pipeline) else null)
+            renderer.draw(frame, if (debug) debugOverlay(pipeline) else null, rotation)
             t = stats.mark(Stage.DRAW, t)
             recordFrame(frame)
             stats.mark(Stage.RECORD, t)

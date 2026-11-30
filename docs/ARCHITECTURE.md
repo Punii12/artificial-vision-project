@@ -53,7 +53,8 @@ tapar = (todas las detecciones de este fotograma, estén asociadas a un track o 
 
 ```
 CameraX ImageAnalysis  (640×480, RGBA_8888 ya rotado por CameraX, STRATEGY_KEEP_ONLY_LATEST, un hilo de análisis)
-  └─► FrameConverter: copia a un Mat RGBA propio (sin el relleno de cada fila); espeja con la cámara frontal
+  └─► FrameConverter: copia a un Mat RGBA propio (sin el relleno de cada fila); espeja con la cámara frontal;
+      gira según el móvil (DeviceRotation) para que el mundo quede derecho
         └─► Pipeline.process(rgba): Mat RGBA anonimizado
               └─► FrameBitmap: un solo Bitmap por fotograma
                     ├─► SurfaceView: se pinta desde el propio hilo de análisis (lockHardwareCanvas), + overlay de depuración
@@ -64,6 +65,14 @@ CameraX ImageAnalysis  (640×480, RGBA_8888 ya rotado por CameraX, STRATEGY_KEEP
 - Si `Pipeline.process` lanza una excepción, ese fotograma no se pinta. Nunca se pinta el fotograma crudo como alternativa.
 - `KEEP_ONLY_LATEST` descarta fotogramas si el proceso va lento. No es una fuga, porque un fotograma descartado tampoco se muestra.
 - **Primero se rota y luego se hace todo lo demás.** Detección, tracker, pixelado y dibujo trabajan en el mismo sistema de coordenadas. La única transformación entre la detección y el pixelado es un cambio de escala de 320×240 a 640×480, y esa función tiene tests. Un error de coordenadas taparía el sitio equivocado, que es la forma más tonta de tener una fuga.
+- **El fotograma sigue la orientación física del móvil (decidido en el H3, 2026-11-26).**
+	- **Problema:** la interfaz está fija en vertical, así que CameraX siempre gira el fotograma como si el móvil estuviera en vertical. Con el móvil en horizontal, la pantalla se veía bien (gira con el móvil, como un visor), pero en el fotograma las caras quedaban tumbadas 90° y YuNet casi no las detectaba, ni siquiera las cercanas. Era una fuga grave, y el vídeo además salía girado.
+	- **Solución:** un `OrientationEventListener` da el giro físico del móvil. `DeviceRotation` (Kotlin puro, con tests) lo redondea a 0/90/180/270, con histéresis (`ROTATION_HYSTERESIS_DEG`) para que no salte con el móvil inclinado a 45°.
+	- `FrameConverter` gira el fotograma eso mismo con `Core.rotate`, después del espejo de la frontal, para que el mundo quede derecho. A partir de ahí, todo (detección, tracker, pixelado, grabación) trabaja con el fotograma derecho.
+	- `SurfaceRenderer` lo pinta girado al revés, así que quien sostiene el móvil lo ve igual que antes. El giro se lee una sola vez por fotograma, de modo que es el mismo al enderezar y al pintar.
+	- **Coste:** un `Core.rotate` de 640×480 RGBA (~1 ms), solo cuando el móvil no está en vertical.
+	- Con el móvil inclinado (~45°), las caras siguen llegando torcidas; YuNet aguanta unos ±30°.
+	- Al girar el móvil, los tracks perdidos se quedan unos fotogramas (≤ `TRACK_MAX_AGE`) en las coordenadas de antes: tapan de más, nunca de menos.
 - **Conversión de formato (decidido en el H1):**
 	- CameraX entrega RGBA ya rotado (`OUTPUT_IMAGE_FORMAT_RGBA_8888` + `setOutputImageRotationEnabled(true)`); la conversión y el giro los hace en código nativo.
 	- Para YuNet, el RGBA se reduce a la resolución de detección y se pasa a BGR.
@@ -79,14 +88,15 @@ CameraX ImageAnalysis  (640×480, RGBA_8888 ya rotado por CameraX, STRATEGY_KEEP
 | **`ComponentActivity`, sin AppCompat ni Material** | No los necesitamos; usamos el tema de la plataforma y una dependencia menos. |
 | **Solo `arm64-v8a`** | El POCO X5 Pro es arm64, y la APK pesa mucho menos. |
 | **minSdk 26, compileSdk/targetSdk 37** | Cubre prácticamente todos los móviles actuales. El POCO X5 Pro salió con Android 12 y se ha actualizado después, así que queda cubierto de sobra. |
-| **Orientación fija en vertical** en la v1 | Simplifica la rotación. Se puede abrir más adelante. |
+| **Interfaz fija en vertical** | Simplifica la interfaz. Ojo: el fotograma no está fijo, sigue la orientación física del móvil (§3.1); si no, en horizontal no se detectan caras. |
 | **Lógica en Kotlin puro** (cajas, IoU, NMS, tracker, estados, escalado) | Se testea con JUnit en el PC, sin móvil y sin OpenCV. OpenCV solo aparece en los bordes (conversión, detectores, pixelado). |
 | **Sin audio** en la grabación v1 | La voz también identifica. Se decidirá más adelante. |
 
 ### 3.3 Paquetes (`dev.outis`)
 
 ```
-camera/      CameraController (CameraX), FrameConverter (ImageProxy RGBA → Mat, espejo), copyRows (Kotlin puro)
+camera/      CameraController (CameraX), FrameConverter (ImageProxy RGBA → Mat, espejo, giro),
+             copyRows y DeviceRotation (Kotlin puro)
 detect/      FaceDetector (interfaz), Detection, YuNetFaceDetector,
              [hito 4] HaarFaceDetector, HogFaceDetector, ClassicFaceDetector (unión + NMS)
 geom/        Box (con iou), IntRect, IntSize, Geometry (Kotlin puro; gemelo de lab/anon/boxes.py)
@@ -158,7 +168,7 @@ botón Parar / salir de la app / error ─► Recorder.stop ─► IS_PENDING = 
 	- `lockCanvas` por software tampoco vale: la documentación de `MediaCodec` avisa de que puede fallar con la `Surface` de entrada de un codificador.
 - **Todo ocurre en el hilo de análisis.** Los botones mandan a ese hilo empezar y parar, que se ejecutan entre fotograma y fotograma. Así, pintar, empezar y parar nunca se pisan, y no hace falta ningún cerrojo. Además, el contexto EGL queda ligado a ese hilo.
 - **Ritmo variable.** Cada fotograma lleva la marca de tiempo del momento en que se pinta, así que el vídeo dura lo mismo que la grabación, aunque el pipeline vaya a ~24 fps. `RECORD_FRAME_RATE` es solo orientativo para el codificador.
-- **Tamaño:** el del fotograma procesado (480×640 en vertical), redondeado a par. Si a mitad de grabación cambia (se cambia de cámara y la otra da otro tamaño), se encaja centrado y sin deformar, con bandas negras.
+- **Tamaño:** el del fotograma procesado al empezar a grabar, redondeado a par: 480×640 si el móvil está en vertical y 640×480 si está en horizontal. El vídeo sale derecho sin necesidad de `setOrientationHint`, porque el fotograma ya está derecho (§3.1). Si a mitad de grabación cambia el tamaño (se gira el móvil o se cambia a una cámara que da otro tamaño), se encaja centrado y sin deformar, con bandas negras.
 - **Android 10 o superior** (API 29). `MediaStore` con `RELATIVE_PATH` e `IS_PENDING` no necesita permisos. En Android 8 y 9 haría falta `WRITE_EXTERNAL_STORAGE`, y no merece la pena para el POCO, así que en esas versiones no aparece el botón.
 - **Si algo falla:**
 	- Al empezar: se borra la entrada de `MediaStore` y se avisa.

@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.view.SurfaceHolder
+import androidx.core.graphics.withRotation
 import dev.outis.geom.Geometry
 
 /**
@@ -39,17 +40,35 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
     // surfaceDestroyed no vuelve hasta que termine el dibujo en curso (mismo lock).
     override fun surfaceDestroyed(h: SurfaceHolder) = synchronized(lock) { ready = false }
 
-    /** `bmp` debe estar anonimizado (FrameBitmap). `overlay`: lo de "Depuración" (o null). */
-    fun draw(bmp: Bitmap, overlay: DebugOverlay?) {
+    /**
+     * `bmp` debe estar anonimizado (FrameBitmap). `overlay`: lo de "Depuración" (o null).
+     *
+     * `rotation`: giro horario del móvil (DeviceRotation) con el que se enderezó el fotograma. La interfaz
+     * está fija en vertical, así que aquí se pinta girado al revés: quien sostiene el móvil lo ve derecho,
+     * igual que un visor. El overlay se gira con él.
+     */
+    fun draw(bmp: Bitmap, overlay: DebugOverlay?, rotation: Int) {
         synchronized(lock) {
             if (!ready) return
             val canvas = holder.lockHardwareCanvas() ?: return
             try {
                 canvas.drawColor(Color.BLACK)
-                val r = Geometry.fitCenter(bmp.width, bmp.height, canvas.width, canvas.height)
-                dst.set(r.left, r.top, r.right, r.bottom)
-                canvas.drawBitmap(bmp, null, dst, imagePaint)
-                if (overlay != null) drawOverlay(canvas, overlay, bmp.width, bmp.height)
+                // Encaje del fotograma tal como se verá (con ancho y alto cambiados si el giro es de 90°).
+                val quarter = rotation % HALF_TURN != 0
+                val shownW = if (quarter) bmp.height else bmp.width
+                val shownH = if (quarter) bmp.width else bmp.height
+                val r = Geometry.fitCenter(shownW, shownH, canvas.width, canvas.height)
+                // El bitmap sin girar, centrado en el mismo sitio; el lienzo gira alrededor de ese centro.
+                val w = if (quarter) r.height else r.width
+                val h = if (quarter) r.width else r.height
+                val left = (r.left + r.right - w) / 2
+                val top = (r.top + r.bottom - h) / 2
+                dst.set(left, top, left + w, top + h)
+
+                canvas.withRotation(-rotation.toFloat(), dst.exactCenterX(), dst.exactCenterY()) {
+                    drawBitmap(bmp, null, dst, imagePaint)
+                    if (overlay != null) drawOverlay(this, overlay, bmp.width, bmp.height)
+                }
             } finally {
                 holder.unlockCanvasAndPost(canvas)
             }
@@ -69,12 +88,14 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
             canvas.drawText(b.label, left + LABEL_INSET_PX, top + TEXT_SIZE_PX, textPaint)
         }
         canvas.restore()
+        // Arriba a la izquierda del fotograma (no de la pantalla), para que gire con él y se lea derecho.
         overlay.lines.forEachIndexed { i, line ->
-            canvas.drawText(line, TEXT_MARGIN_PX, TEXT_MARGIN_PX + (i + 1) * LINE_HEIGHT_PX, textPaint)
+            canvas.drawText(line, dst.left + TEXT_MARGIN_PX, dst.top + TEXT_MARGIN_PX + (i + 1) * LINE_HEIGHT_PX, textPaint)
         }
     }
 
     private companion object {
+        const val HALF_TURN = 180
         const val TEXT_SIZE_PX = 34f
         const val TEXT_SHADOW_PX = 4f
         const val TEXT_MARGIN_PX = 24f

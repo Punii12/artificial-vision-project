@@ -14,6 +14,12 @@ object Config {
     const val CAPTURE_WIDTH = 640
     const val CAPTURE_HEIGHT = 480
 
+    /**
+     * Grados de más, por encima de 45°, que hay que inclinar el móvil para que cuente como girado
+     * (DeviceRotation). Evita que el fotograma salte de vertical a horizontal con el móvil inclinado justo en medio.
+     */
+    const val ROTATION_HYSTERESIS_DEG = 15
+
     // --- Detección de caras (YuNet) ---
 
     const val YUNET_ASSET = "yunet.onnx"

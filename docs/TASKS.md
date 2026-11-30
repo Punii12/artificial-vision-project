@@ -125,6 +125,7 @@ Por qué fallan (cálculo aproximado):
 	- A 640 ya no se hace el `resize` previo a la detección.
 - [ ] Bajar el umbral (0,3–0,4) y quedarse con el más bajo que no dé falsos positivos.
 	- Mejor probarlo ya con el tracker (2b): ahora un falso positivo no dura un fotograma, sino que deja un recuadro pixelado `TRACK_MAX_AGE` fotogramas (~0,2 s).
+	- *Probado en el POCO (2026-11-26):* con **0,40 salen varios falsos positivos**, y las caras inclinadas siguen sin detectarse bien. Se queda en 0,5. Falta probar valores intermedios (0,45).
 - [x] Si aún no basta, decidir entre (a) y (b). **Decidido (2026-11-26): ninguna de las dos.** Las dos cuestan fps, y con la grabación ya se baja a ~20. Las caras lejanas siguen costando; se acepta. Las opciones eran:
 	- (a) capturar a 1280×960 y detectar a resolución completa en cada fotograma, si los fps lo aguantan;
 	- (b) capturar a 1280×960 y detectar por mosaicos: la imagen entera reducida en cada fotograma, más **un** mosaico a resolución completa por fotograma, por turnos. El tracker mantiene tapadas las caras lejanas entre visita y visita. ⚠ Una cara lejana que entra en plano puede tardar hasta N fotogramas en detectarse (N = número de mosaicos). Toca el principio 2: decidirlo antes.
@@ -169,7 +170,24 @@ Por qué fallan (cálculo aproximado):
 - [x] *Hecho:* se graba un vídeo, se ve en la galería y en ningún fotograma aparece una cara sin pixelar. Comprobado en el POCO el 2026-11-26, después del cambio a EGL.
 	- **Grabando, los fps bajan a ~20** (antes ~24). Falta ver en el overlay cuánto se lleva la etapa "rec".
 	- Sin comprobar aún: grabar con "Depuración" activado (el vídeo no debe llevar ni los recuadros ni el texto), cambiar de cámara a mitad y salir de la app grabando.
+- [x] *Bug (2026-11-26): con el móvil en horizontal casi no se detectaban caras, ni siquiera cercanas.* La interfaz está fija en vertical y el fotograma también lo estaba, así que en horizontal las caras llegaban tumbadas a YuNet. Ahora el fotograma sigue la orientación física del móvil (`OrientationEventListener` → `camera/DeviceRotation`, con histéresis) y se endereza antes de detectar; la pantalla lo pinta girado al revés (ARCHITECTURE §3.1). Coste: un `Core.rotate` (~1 ms) solo en horizontal. *Tests:* 4 de `DeviceRotation` (31 en total en la app).
+	- *Nota:* la primera versión cerraba la app al abrirla. `FrameConverter` creaba un `Mat()` en el constructor, y `MainActivity` lo construye antes de cargar OpenCV (`OpenCVLoader.initLocal()` en `onCreate`): `UnsatisfiedLinkError`. **Regla:** nada que se construya como campo de `MainActivity` puede crear objetos de OpenCV en su constructor.
+	- [ ] **← lo compruebas tú:** en horizontal (hacia los dos lados) y boca abajo, con las dos cámaras, las caras se detectan y la pantalla se ve derecha. Un vídeo grabado en horizontal sale apaisado y derecho. Con la frontal, el espejo debe seguir siendo izquierda ↔ derecha.
 - [x] *Ajuste tras probarlo:* en las caras lejanas, el pixelado apenas se distinguía de la cara sin tapar (8 bloques de 3–4 px). Ahora hay un bloque mínimo, `PIXELATE_MIN_BLOCK_PX` = 8 px: una cara lejana queda con menos bloques y más gruesos (ARCHITECTURE §3.4). Está en los dos lados (`Geometry.blockCounts` y `lab/anon/boxes.py::block_counts`), con los mismos casos de test.
+- *Probado y revertido (2026-11-26): detección extra para caras inclinadas.* Queda pendiente; se retomará si hace falta.
+	- **Problema:** con la cabeza inclinada a ~45° o más (en un selfie de grupo, por ejemplo), YuNet no detecta la cara en el móvil y queda sin tapar.
+	- **Medido en el PC** con YuNet, el mismo modelo y el umbral 0,5:
+		- con la foto limpia detecta las 8 caras, incluidas dos inclinadas (0,74 y 0,88);
+		- con la imagen más pequeña o desenfocada, las inclinadas son las primeras en bajar del umbral (0,37–0,49), mientras que las derechas aguantan;
+		- girando la imagen 45° vuelven a 0,77–0,90.
+		- En la imagen girada, una pasada a 320 px costó ~0,3 de la detección normal a 640 px; a 640 px costaría ~1,3 veces.
+	- **Lo que se probó (opción C):**
+		- una detección extra por fotograma con la imagen reducida a 320 px y girada ±45°, alternando el ángulo en cada fotograma;
+		- una segunda instancia de YuNet;
+		- las cajas vueltas al fotograma como la envolvente de la caja girada;
+		- las pasadas juntadas descartando las cajas casi enteras dentro de otra (no NMS).
+	- **Resultado en el POCO:** bajó a **~8 fps** (se esperaban ~21 por los tiempos del PC) y **no mejoró la detección; de hecho, empeoró**. Se revirtió entero.
+	- **Si se retoma:** antes de nada, medir en el móvil cuánto cuesta cada parte (reducir, `warpAffine`, la segunda YuNet) y averiguar por qué costó tanto más de lo estimado. La opción B (los dos ángulos en cada fotograma) sería aún más cara.
 
 ---
 
