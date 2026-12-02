@@ -116,6 +116,7 @@ Todo ocurre en el mismo sistema de coordenadas: se rota **antes** de detectar. E
 - **v3 (homografía):**
 	- ORB + RANSAC entre fotogramas consecutivos, usando solo puntos fuera de las cajas.
 	- El centro del track se predice con H_t. Si hay pocos inliers, se usa la identidad.
+	- Apagado por defecto (`TRACK_USE_CAMERA_MOTION`) hasta probarlo; independiente de la NCC.
 - La lógica del tracker (asociación, estados, edades, márgenes) se escribe en **Kotlin puro, sin tipos de OpenCV**, para poder testearla con JUnit en el PC.
 
 ### 5.3 Matrículas (más adelante)

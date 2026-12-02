@@ -45,7 +45,9 @@ Dentro de la app:
 - **Grabar** guarda en `Movies/Outis` un MP4 sin audio con lo mismo que se ve en pantalla, ya pixelado. Mientras graba, arriba aparece un cronómetro rojo. Necesita Android 10 o superior; en versiones anteriores el botón no aparece.
 - **Depuración** muestra los fps y el tiempo de cada etapa, y abre un panel para cambiar el umbral de YuNet, la resolución de detección, el detector y el tracker.
 	- Detector: YuNet o el modo clásico (Viola-Jones con cascadas Haar). El modo clásico es una demostración y deja escapar más caras; mientras está activo, arriba aparece un aviso.
-	- Tracker: v1 (por defecto) o v2, que intenta volver a encontrar por NCC las caras que YuNet pierde. El v2 es experimental: cuando la cara desaparece, a veces sigue a otros objetos.
+	- Tracker, con dos opciones independientes, las dos apagadas por defecto:
+		- **NCC (v2)** intenta volver a encontrar las caras que YuNet pierde. Es experimental: cuando la cara desaparece, a veces sigue a otros objetos.
+		- **Movimiento de cámara (v3)** estima con ORB + RANSAC cómo se mueve la cámara y lo descuenta al predecir dónde está una cara perdida.
 	- Sobre la imagen, dibuja lo que se está tapando con el número de cada track:
 		- verde: la cara se ha detectado en ese fotograma;
 		- cian: YuNet la ha perdido, pero la NCC la ha encontrado;

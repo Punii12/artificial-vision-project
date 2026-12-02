@@ -28,6 +28,16 @@ HAAR_SCALE_FACTOR = 1.1                      # cada escala de la pirámide, 1,1 
 HAAR_MIN_NEIGHBORS = 3                       # detecciones solapadas que hacen falta para aceptar una cara
 CLASSIC_NMS_IOU = 0.3                        # NMS sobre la unión de frontal, perfil y perfil espejado
 
+# --- Tracker v3: movimiento de la cámara con ORB + RANSAC (tema 6) ---
+MOTION_LONG_SIDE = 320                       # lado largo de la imagen en gris donde se buscan los puntos ORB
+ORB_FEATURES = 500                           # puntos ORB por fotograma
+MATCH_RATIO = 0.75                           # ratio test de Lowe
+RANSAC_REPROJ_PX = 3.0                       # error máximo (px) de un inlier en findHomography
+MOTION_MIN_INLIERS = 15                      # con menos, la cámara "no se ha movido" (identidad)
+MOTION_MASK_MARGIN = 0.5                     # las cajas de las caras se amplían esto antes de excluirlas
+MOTION_MAX_SCALE_CHANGE = 0.3                # |det(parte lineal) − 1| máximo entre dos fotogramas
+MOTION_MAX_PERSPECTIVE = 0.002               # |h31|, |h32| máximos (en la imagen de MOTION_LONG_SIDE)
+
 # --- Anonimización ---
 ANON_MARGIN = 0.15                           # cada lado crece esta fracción del tamaño de la caja (1,3×)
 PIXELATE_BLOCKS = 8                          # bloques en el lado largo (pocos → irreversible, principio 5)

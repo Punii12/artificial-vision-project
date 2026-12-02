@@ -28,6 +28,23 @@ Decidir más adelante si se hacen o se descartan.
 
 ---
 
+## Mejoras pendientes (sin hito)
+
+Cosas vistas al probar en el POCO que conviene mejorar más adelante. No bloquean ningún hito.
+
+- [ ] **Máscaras fantasma del tracker** (anotado el 2026-12-02). Afecta al tracker en general (v1), no solo al v3.
+	- **Síntoma:** YuNet pierde una cara un fotograma y la vuelve a detectar, pero queda además otra máscara durante `TRACK_MAX_AGE` (5) fotogramas.
+	- **Por qué:** la detección que vuelve no casa con su track perdido, porque su IoU con la posición predicha es menor que `TRACK_IOU_MIN` (0,3). Se abre un track nuevo, y el viejo sigue tapando hasta caducar.
+		- Pasa más cuando la predicción se descoloca: cara rápida, v3 con una homografía ruidosa.
+		- Con una cara grande, dos máscaras así pueden tapar casi toda la pantalla.
+	- **Ideas:**
+		- volver a asociar con más tolerancia los tracks perdidos: un IoU menor (≈ 0,1), que el centro de la detección caiga dentro de la caja predicha, o la distancia entre centros relativa al tamaño;
+		- o, al abrir un track nuevo, absorber el track perdido más cercano que se solape con él.
+	- **Cuidado (principios 1 y 2):** con dos personas muy juntas, asociar de más puede quitar antes de tiempo, hasta 5 fotogramas, la máscara de una cara que YuNet no ve. Hay que decidir la regla antes de implementarla y cubrirla con tests de dos caras que se cruzan, como el que ya existe en `TrackerTest`.
+- [ ] **Volver a probar el tracker v3 (movimiento de cámara)** en escenas donde domine el fondo, por ejemplo grabando una calle mientras se anda. Puede mejorar al v1; con la cara cerca no se pudo valorar (4d). Sigue apagado por defecto hasta entonces.
+
+---
+
 ## Hito 0 — Entorno y esqueleto
 
 Notas de este PC:
@@ -290,13 +307,42 @@ Cascadas: `haarcascade_frontalface_default.xml` (ventana de 24×24, 25 etapas, 2
 	- **No** sirve para la lista blanca: mide parecido de píxeles, no identidad, y un error destaparía a un desconocido (principio 7).
 
 **4d. ORB + RANSAC → tracker v3**
-- [ ] [lab] `orb_homography.py`:
-	- ORB con una máscara que excluye las cajas;
-	- *ratio test*;
-	- `findHomography` con RANSAC;
-	- con pocos inliers, se usa la identidad.
-	- *Test* con una H conocida.
-- [ ] [and] `CameraMotion`: predecir el centro de cada track con H_t antes del NCC.
+- [x] [lab] `lab/anon/orb_homography.py`. ORB, emparejamiento y `findHomography`/RANSAC son de OpenCV (CLAUDE.md §9); lo propio es:
+	- `box_mask`: puntos solo fuera de las cajas ampliadas;
+	- `ratio_test`: el de Lowe;
+	- `is_plausible`: descarta espejos, zooms de más del 30 % y mucha perspectiva;
+	- `apply_homography`, en coordenadas homogéneas;
+	- volver a la identidad con pocos inliers.
+	- *Tests* (`test_orb_homography.py`, 12):
+		- **recupera homografías conocidas** (desplazamiento; giro y zoom; perspectiva) con menos de 1 px de error en una rejilla de puntos;
+		- con imágenes sin relación, o lisas, devuelve la identidad;
+		- **una "persona" que se mueve por su cuenta no falsea el movimiento si se excluye su caja**;
+		- `apply_homography` igual que `cv2.perspectiveTransform`, más un caso compartido con la app.
+- [x] [and] Tracker v3 (detalles en ARCHITECTURE §3.5c):
+	- `geom/Homography` (Kotlin puro): aplicar H, mover una caja por su centro, pasar H de la imagen reducida al fotograma (S⁻¹·H·S) y `isPlausible`.
+	- `track/CameraMotion` (OpenCV), en gris a 320 px:
+		- ORB (500 puntos) fuera de las caras, que son las detecciones y los tracks, ampliadas un 50 %;
+		- emparejamiento Hamming con ratio test de 0,75;
+		- `findHomography` con RANSAC (3 px);
+		- la identidad si hay menos de 15 inliers, si la H no es plausible o si es el primer fotograma tras girar el móvil o cambiar de cámara.
+	- `Tracker.update(detecciones, cameraMotion, relocalizer)`: antes de predecir, la última medida de cada track se mueve con H_t. La velocidad pasa a ser solo la de la cara, y la predicción suma cámara + cara.
+	- **Apagado por defecto** (`TRACK_USE_CAMERA_MOTION`) hasta probarlo: botón "Movimiento de cámara (v3)" en "Depuración". En el overlay, la etapa "cam" (ms) y la línea "cámara: N inliers".
+	- El botón de la NCC pasa a llamarse "NCC (tracker v2): sí/no": las dos opciones son independientes.
+	- *Tests JUnit:* 5 de `Homography` y 2 del tracker (51 en total en la app):
+		- si la cámara gira, la cara perdida se tapa donde la lleva la cámara, y el v1 se queda atrás;
+		- con la cámara compensada, la velocidad es solo la de la cara.
+- [x] *Hecho (probado en el POCO el 2026-12-02): resultado no concluyente; se queda **apagado por defecto**.*
+	- Solo se pudo probar con la propia cara cerca de la cámara y moviendo el móvil.
+	- **Lo que se vio:**
+		- mucho ruido;
+		- a veces toda la pantalla tapada;
+		- mal con movimientos bruscos;
+		- si YuNet pierde la cara un fotograma y la vuelve a ver, a veces queda otra máscara 5 fotogramas.
+	- **Por qué, probablemente:**
+		- con la cara cerca, casi toda la imagen es cara (excluida y ampliada un 50 %) o cuerpo, que se mueve con la persona, y queda muy poco fondo de donde sacar puntos;
+		- con movimientos bruscos, el desenfoque estropea ORB.
+		- La H sale ruidosa y descoloca la predicción. Entonces la detección siguiente no casa con el track (IoU < 0,3): se abre uno nuevo, y el viejo queda 5 fotogramas como máscara fantasma. Con una cara grande, dos máscaras así tapan casi toda la pantalla.
+	- El v3 está pensado para escenas donde domina el fondo, como grabar una calle andando, y eso no se ha podido probar. Sigue disponible en "Depuración".
 
 ---
 

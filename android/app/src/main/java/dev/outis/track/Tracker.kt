@@ -2,6 +2,7 @@ package dev.outis.track
 
 import dev.outis.Config
 import dev.outis.geom.Box
+import dev.outis.geom.Homography
 
 /** Un track de cara, en coordenadas del fotograma completo. */
 class Track internal constructor(val id: Int, detection: Box) {
@@ -53,6 +54,14 @@ class Track internal constructor(val id: Int, detection: Box) {
     /** NCC lo ha encontrado en este fotograma (YuNet no): se mueve, pero `misses` sigue contando. */
     internal fun relocalized(found: Box, smoothing: Float) = measured(found, smoothing)
 
+    /**
+     * Tracker v3: la cámara se ha movido `motion` desde el fotograma anterior. La última medida se lleva a las
+     * coordenadas del fotograma actual, así que la velocidad (que se mide desde ella) es solo la de la cara.
+     */
+    internal fun compensate(motion: Homography) {
+        lastMeasured = motion.moveBox(lastMeasured)
+    }
+
     /** Actualiza la velocidad y la caja con una medida nueva. */
     private fun measured(box: Box, smoothing: Float) {
         // Desplazamiento medio por fotograma desde la última medida. Si lleva k fotogramas sin medirse,
@@ -80,8 +89,10 @@ fun interface Relocalizer {
 }
 
 /**
- * Tracker: asociación greedy por IoU + persistencia fail-closed con velocidad constante (v1) y, si se le pasa
- * un `Relocalizer`, relocalización por NCC de los tracks perdidos (v2). CLAUDE.md §5.2, ARCHITECTURE §2 y §3.5.
+ * Tracker: asociación greedy por IoU + persistencia fail-closed con velocidad constante (v1); si se le pasa
+ * un `Relocalizer`, relocalización por NCC de los tracks perdidos (v2); y si se le pasa el movimiento de la
+ * cámara (una homografía), compensación de ese movimiento antes de predecir (v3).
+ * CLAUDE.md §5.2, ARCHITECTURE §2, §3.5 y §3.5b.
  *
  * Un track se borra cuando lleva más de `maxAge` fotogramas sin medirse (ni YuNet ni NCC lo encuentran), o
  * más de `nccMaxAge` sin que YuNet lo detecte, aunque NCC lo siga encontrando: la NCC alarga la vida de una
@@ -105,12 +116,18 @@ class Tracker(
 
     /**
      * Avanza un fotograma. `detections`: las cajas detectadas en él, en coordenadas del fotograma.
-     * `relocalizer`: con él, los tracks que YuNet no encuentra se buscan por NCC (v2); sin él, el v1.
+     * `cameraMotion`: cómo se ha movido la cámara desde el fotograma anterior (v3, ORB + RANSAC).
+     * `relocalizer`: con él, los tracks que YuNet no encuentra se buscan por NCC (v2). Va el último para
+     * poder pasarlo como lambda.
+     * Sin ninguno de los dos, es el v1.
      *
      * Devuelve lo que hay que tapar en este fotograma, con el margen ya aplicado:
      * todas las detecciones ∪ todos los tracks perdidos que siguen vivos.
      */
-    fun update(detections: List<Box>, relocalizer: Relocalizer? = null): List<Box> {
+    fun update(detections: List<Box>, cameraMotion: Homography? = null, relocalizer: Relocalizer? = null): List<Box> {
+        // v3: primero, lo que se ha movido la cámara. Después, lo que se mueve cada cara (su velocidad).
+        if (cameraMotion != null) for (track in live) track.compensate(cameraMotion)
+
         // Se asocia contra donde debería estar cada track en este fotograma si sigue a la misma velocidad,
         // no contra su última caja: así una cara rápida o que vuelve tras unos fotogramas perdida
         // conserva su track.

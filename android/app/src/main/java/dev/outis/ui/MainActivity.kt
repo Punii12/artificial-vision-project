@@ -319,12 +319,22 @@ class MainActivity : ComponentActivity() {
             binding.thresholdBar.isEnabled = !classic   // el umbral es de YuNet
         }
 
-        // Tracker v1 ↔ v2 (NCC), para comparar en directo. Por defecto, v1 (Config.TRACK_USE_NCC).
+        // NCC (tracker v2) sí/no, para comparar en directo. Por defecto, no (Config.TRACK_USE_NCC).
         binding.trackerMode.text = getString(if (Config.TRACK_USE_NCC) R.string.tracker_v2 else R.string.tracker_v1)
         binding.trackerMode.setOnClickListener {
             val p = pipeline ?: return@setOnClickListener
             p.useNcc = !p.useNcc
             binding.trackerMode.text = getString(if (p.useNcc) R.string.tracker_v2 else R.string.tracker_v1)
+        }
+
+        // Movimiento de cámara (tracker v3) sí/no. Por defecto, no (Config.TRACK_USE_CAMERA_MOTION).
+        binding.cameraMotionMode.text =
+            getString(if (Config.TRACK_USE_CAMERA_MOTION) R.string.camera_motion_on else R.string.camera_motion_off)
+        binding.cameraMotionMode.setOnClickListener {
+            val p = pipeline ?: return@setOnClickListener
+            p.useCameraMotion = !p.useCameraMotion
+            binding.cameraMotionMode.text =
+                getString(if (p.useCameraMotion) R.string.camera_motion_on else R.string.camera_motion_off)
         }
     }
 

@@ -39,6 +39,39 @@ object Config {
     const val YUNET_NMS_THRESHOLD = 0.3f
     const val YUNET_TOP_K = 5000
 
+    // --- Tracker v3: movimiento de la cámara con ORB + RANSAC (CLAUDE.md §5.2, ARCHITECTURE §3.5c) ---
+    // Mismos nombres y valores que en lab/anon/config.py (lo comprueba un test).
+
+    /**
+     * Apagado por defecto hasta probarlo en el móvil: cuesta unos milisegundos por fotograma, y con la
+     * NCC se vio que una predicción mala molesta más de lo que ayuda. Se enciende desde "Depuración".
+     */
+    const val TRACK_USE_CAMERA_MOTION = false
+
+    /** Lado largo de la imagen en gris donde se buscan los puntos ORB. */
+    const val MOTION_LONG_SIDE = 320
+
+    /** Puntos ORB por fotograma. */
+    const val ORB_FEATURES = 500
+
+    /** Ratio test de Lowe: un emparejamiento vale si está claramente más cerca del mejor candidato que del segundo. */
+    const val MATCH_RATIO = 0.75f
+
+    /** Error máximo (px, en la imagen de MOTION_LONG_SIDE) de un inlier en findHomography con RANSAC. */
+    const val RANSAC_REPROJ_PX = 3.0
+
+    /** Con menos inliers, se supone que la cámara no se ha movido (identidad). */
+    const val MOTION_MIN_INLIERS = 15
+
+    /** Las cajas de las caras se amplían esto antes de excluirlas: las personas se mueven por su cuenta. */
+    const val MOTION_MASK_MARGIN = 0.5f
+
+    /** |det(parte lineal) − 1| máximo entre dos fotogramas seguidos: más sería un zoom imposible. */
+    const val MOTION_MAX_SCALE_CHANGE = 0.3
+
+    /** |h31|, |h32| máximos (en la imagen de MOTION_LONG_SIDE): más perspectiva sería un error de RANSAC. */
+    const val MOTION_MAX_PERSPECTIVE = 0.002
+
     // --- Modo clásico (demo): Viola-Jones (CLAUDE.md §5.1) ---
 
     const val HAAR_FRONTAL_ASSET = "cascades/haarcascade_frontalface_default.xml"

@@ -100,9 +100,10 @@ camera/      CameraController (CameraX), FrameConverter (ImageProxy RGBA → Mat
 detect/      FaceDetector (interfaz), Detection, YuNetFaceDetector, HaarFaceDetector (frontal ∪ perfil ∪ perfil
              espejado + NMS), nms (Kotlin puro; gemelo de lab/anon/nms.py),
              [hito 4b] HogFaceDetector, ClassicFaceDetector (Haar ∪ HOG + NMS)
-geom/        Box (con iou), IntRect, IntSize, Geometry (Kotlin puro; gemelo de lab/anon/boxes.py)
-track/       Track, Tracker, Relocalizer, greedyIouMatch, nccSearchRect (Kotlin puro), NccRelocalizer (OpenCV),
-             [hito 4d] CameraMotion (ORB + RANSAC)
+geom/        Box (con iou), IntRect, IntSize, Geometry (Kotlin puro; gemelo de lab/anon/boxes.py),
+             Homography (Kotlin puro; map ≡ lab/anon/orb_homography.py::apply_homography)
+track/       Track, Tracker, Relocalizer, greedyIouMatch, nccSearchRect (Kotlin puro),
+             NccRelocalizer (v2, OpenCV), CameraMotion (v3: ORB + RANSAC, OpenCV)
 anonymize/   Pixelator
 render/      FrameBitmap (Mat → Bitmap, uno por fotograma), SurfaceRenderer (dibuja el fotograma y el overlay),
              FrameStats (fps y ms por etapa), DebugOverlay
@@ -193,6 +194,31 @@ por fotograma, ANTES de pixelar (la NCC necesita la cara, no la máscara):
 	- el de uno predicho, en naranja, con "#id perdido sinceMeasured/5";
 	- la línea de tracks dice cuántos van "por NCC".
 	- El coste de la NCC va dentro de la etapa "trk".
+
+### 3.5c Tracker v3: movimiento de la cámara con ORB + RANSAC (decidido en el H4d, 2026-12-02)
+
+> **Apagado por defecto** (`TRACK_USE_CAMERA_MOTION` = false) hasta probarlo en el móvil. Se enciende con "Movimiento de cámara (v3)" en "Depuración", y es independiente de la NCC.
+
+```
+por fotograma, antes del tracker:
+  CameraMotion.estimate(rgba, cajas de las detecciones y de los tracks)
+     gris a MOTION_LONG_SIDE = 320 px; máscara = todo menos las caras ampliadas MOTION_MASK_MARGIN (50 %)
+     ORB (500 puntos) → knnMatch Hamming con el fotograma anterior → ratio test (0,75)
+     findHomography(RANSAC, 3 px) → H_t; si < 15 inliers, o no plausible, o primer fotograma → identidad
+     H_t de la imagen reducida al fotograma: S⁻¹ · H_t · S
+  Tracker.update(detecciones, H_t, ncc)
+     1. cada track: última medida ← H_t(última medida)    (se mueve el centro; el tamaño no cambia)
+     2. predicción = última medida + v · (sinceMeasured + 1), como en el v1
+```
+
+- **Por qué se separan cámara y cara.** En el v1, la velocidad de un track mezcla lo que se mueve la cara y lo que se mueve la cámara. Si la cámara arranca o para un barrido justo cuando YuNet pierde la cara, la predicción se equivoca.
+	- Con H_t, la última medida se lleva cada fotograma a las coordenadas del actual. Así la velocidad que se mide es solo la de la cara, y la predicción suma las dos cosas.
+	- Un track recién creado (velocidad 0) que se pierde durante un barrido sigue tapado donde lo lleva la cámara; en el v1 se quedaría atrás (test en `TrackerTest`).
+- **Puntos solo del fondo.** Las caras (detecciones y tracks) se excluyen ampliadas un 50 %, porque las personas se mueven por su cuenta. RANSAC aguanta algún punto de un cuerpo que se cuele, pero no que lo sea casi todo (`test_orb_homography.py`).
+- **Ante la duda, identidad.** Pasa con menos de 15 inliers, en el primer fotograma, cuando cambia el tamaño del fotograma (al girar el móvil o cambiar de cámara) y con una H no plausible: espejo, zoom de más del 30 % de un fotograma a otro o mucha perspectiva. Así se queda en el v1, que es lo que había.
+- **Solo se mueve el centro**, como dice `CLAUDE.md` §5.2. El tamaño de la caja no cambia aunque la cámara se acerque.
+- **Coste:** ORB + emparejamiento + RANSAC en 320 px, en la etapa "cam" del overlay. La línea "cámara: N inliers" dice cuántos puntos respaldan la H.
+- **Lo de cada parte:** ORB y RANSAC son de OpenCV (CLAUDE.md §9). La máscara, el ratio test, la plausibilidad, aplicar H y la vuelta a la identidad están en `lab/anon/orb_homography.py`, comprobados con homografías conocidas.
 
 ### 3.6 Grabación (decidido en el H3)
 

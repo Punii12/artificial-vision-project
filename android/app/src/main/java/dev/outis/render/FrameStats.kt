@@ -7,6 +7,7 @@ enum class Stage(val label: String) {
     CONVERT("conv"),
     PREPARE("prep"),
     DETECT("det"),
+    MOTION("cam"),
     TRACK("trk"),
     PIXELATE("pix"),
     DRAW("dib"),
@@ -27,6 +28,9 @@ class FrameStats {
     var tracks = 0
     var lostTracks = 0
     var nccTracks = 0
+
+    /** Inliers de RANSAC del movimiento de la cámara (tracker v3); −1 si está apagado. */
+    var motionInliers = -1
     var detectSize = IntSize(0, 0)
     var threshold = 0f
     var classic = false
@@ -53,6 +57,7 @@ class FrameStats {
         "$faces caras · det ${detectSize.width}×${detectSize.height} · " +
             if (classic) "clásico (Haar)" else "YuNet, umbral %.2f".format(threshold),
         "$tracks tracks · $lostTracks perdidos ($nccTracks por NCC)",
+        if (motionInliers < 0) "cámara: no" else "cámara: $motionInliers inliers",
     )
 
     private fun smooth(old: Float, new: Float) = if (old == 0f) new else old + SMOOTHING * (new - old)

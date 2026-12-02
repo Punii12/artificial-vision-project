@@ -1,6 +1,7 @@
 package dev.outis.track
 
 import dev.outis.geom.Box
+import dev.outis.geom.Homography
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -147,7 +148,7 @@ class TrackerTest {
         val ncc = Relocalizer { _, _ -> currentTruth }
         for (k in 1..nccMaxAge) {
             currentTruth = wander(k)
-            val cover = tr.update(emptyList(), ncc)
+            val cover = tr.update(emptyList(), relocalizer = ncc)
             val track = tr.tracks.single()
             assertTrue("cara sin tapar en el fotograma $k", cover.covers(currentTruth))
             assertEquals(id, track.id)
@@ -157,7 +158,7 @@ class TrackerTest {
         }
         // Aunque la NCC la siga encontrando, sin YuNet no dura más de nccMaxAge: podría ser el fondo.
         currentTruth = wander(nccMaxAge + 1)
-        assertTrue(tr.update(emptyList(), ncc).isEmpty())
+        assertTrue(tr.update(emptyList(), relocalizer = ncc).isEmpty())
         assertTrue(tr.tracks.isEmpty())
     }
 
@@ -169,10 +170,10 @@ class TrackerTest {
         tr.update(emptyList()) { _, _ -> wander(2) }
         val lost = Relocalizer { _, _ -> null }
         repeat(maxAge) {
-            assertEquals("aún se tapa", 1, tr.update(emptyList(), lost).size)
+            assertEquals("aún se tapa", 1, tr.update(emptyList(), relocalizer = lost).size)
             assertFalse(tr.tracks.single().isRelocalized)
         }
-        assertTrue(tr.update(emptyList(), lost).isEmpty())
+        assertTrue(tr.update(emptyList(), relocalizer = lost).isEmpty())
     }
 
     @Test
@@ -201,6 +202,44 @@ class TrackerTest {
         assertEquals(id, track.id)
         assertEquals(0, track.misses)
         assertEquals(0, track.sinceMeasured)
+    }
+
+    // --- Tracker v3: movimiento de la cámara (homografía del fotograma anterior al actual) ---
+
+    private fun pan(dx: Float, dy: Float) = Homography(doubleArrayOf(1.0, 0.0, dx.toDouble(), 0.0, 1.0, dy.toDouble(), 0.0, 0.0, 1.0))
+
+    @Test
+    fun `si la camara se mueve, la cara perdida se tapa donde la ha llevado la camara`() {
+        // La cara está quieta en el mundo, pero la cámara gira y en la imagen todo se desplaza 12 px por
+        // fotograma. Se detecta solo en el primero (velocidad 0), y luego YuNet la pierde.
+        val tr = tracker()
+        tr.update(listOf(face))
+        for (k in 1..maxAge) {
+            val truth = face.copy(x = face.x + 12f * k)
+            val cover = tr.update(emptyList(), cameraMotion = pan(12f, 0f))
+            assertTrue("cara sin tapar en el fotograma $k", cover.covers(truth))
+        }
+        // Sin la homografía (v1), con velocidad 0, la máscara se queda atrás: a los 2 fotogramas, la cara
+        // ya se ha ido 24 px y el margen (0,25 × 60 = 15 px) no la cubre.
+        val v1 = tracker()
+        v1.update(listOf(face))
+        v1.update(emptyList())
+        val cover = v1.update(emptyList())
+        assertEquals("el track del v1 sigue vivo", 1, cover.size)
+        assertFalse(cover.covers(face.copy(x = face.x + 24f)))
+    }
+
+    @Test
+    fun `con la camara compensada, la velocidad es solo la de la cara`() {
+        // La cara se mueve 5 px por fotograma en el mundo y la cámara añade 8: en la imagen, 13 por fotograma.
+        val tr = tracker()
+        for (k in 0..12) tr.update(listOf(face.copy(x = face.x + 13f * k)), cameraMotion = if (k == 0) null else pan(8f, 0f))
+        assertEquals(5f, tr.tracks.single().vx, 0.01f)
+        // Y la predicción del siguiente fotograma junta las dos cosas: 8 de la cámara + 5 de la cara.
+        val cover = tr.update(emptyList(), cameraMotion = pan(8f, 0f))
+        val truth = face.copy(x = face.x + 13f * 13)
+        assertTrue(cover.covers(truth))
+        assertEquals(truth.x, tr.tracks.single().box.x, 0.1f)
     }
 
     @Test

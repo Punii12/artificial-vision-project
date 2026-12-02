@@ -10,8 +10,10 @@
     <string name="detect_mode_yunet">Detector: YuNet</string>
     <string name="detect_mode_classic">Detector: clásico (Haar)</string>
     <string name="classic_warning">Modo clásico (demo): deja escapar más caras</string>
-    <string name="tracker_v2">Tracker: v2 (NCC)</string>
-    <string name="tracker_v1">Tracker: v1 (sin NCC)</string>
+    <string name="tracker_v2">NCC (tracker v2): sí</string>
+    <string name="tracker_v1">NCC (tracker v2): no</string>
+    <string name="camera_motion_on">Movimiento de cámara (v3): sí</string>
+    <string name="camera_motion_off">Movimiento de cámara (v3): no</string>
     <string name="record_start">Grabar</string>
     <string name="record_stop">Parar</string>
     <string name="record_indicator">● REC %s</string>

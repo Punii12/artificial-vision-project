@@ -5,6 +5,7 @@ import dev.outis.detect.FaceDetector
 import dev.outis.geom.Geometry
 import dev.outis.render.FrameStats
 import dev.outis.render.Stage
+import dev.outis.track.CameraMotion
 import dev.outis.track.NccRelocalizer
 import dev.outis.track.Tracker
 import org.opencv.core.Mat
@@ -34,7 +35,12 @@ class Pipeline(detector: FaceDetector) {
     @Volatile
     var useNcc: Boolean = Config.TRACK_USE_NCC
 
+    /** Tracker v3: compensa el movimiento de la cámara (ORB + RANSAC). Apagado por defecto; se enciende desde "Depuración". */
+    @Volatile
+    var useCameraMotion: Boolean = Config.TRACK_USE_CAMERA_MOTION
+
     private val ncc = NccRelocalizer()
+    private val cameraMotion = CameraMotion()
     private val pixelator = Pixelator()
     private val small = Mat()
     private val bgr = Mat()
@@ -65,12 +71,24 @@ class Pipeline(detector: FaceDetector) {
         val sx = frameW.toFloat() / det.width
         val sy = frameH.toFloat() / det.height
         val boxes = detections.map { it.box.scaled(sx, sy) }
+
+        // 3a. v3: cómo se ha movido la cámara desde el fotograma anterior, con puntos del fondo (las caras
+        //     detectadas y las que sigue el tracker quedan fuera).
+        val motion = if (useCameraMotion) {
+            cameraMotion.estimate(rgba, boxes + tracker.tracks.map { it.box })
+        } else {
+            cameraMotion.reset()
+            null
+        }
+        t = stats.mark(Stage.MOTION, t)
+
+        // 3b. El tracker, con la NCC (v2) y el movimiento de la cámara (v3) si están encendidos.
         val cover = if (useNcc) {
             ncc.prepare(rgba)
-            tracker.update(boxes, ncc).also { ncc.updateTemplates(tracker.tracks) }
+            tracker.update(boxes, motion, ncc).also { ncc.updateTemplates(tracker.tracks) }
         } else {
             ncc.clear()
-            tracker.update(boxes)
+            tracker.update(boxes, motion)
         }
         t = stats.mark(Stage.TRACK, t)
 
@@ -86,6 +104,7 @@ class Pipeline(detector: FaceDetector) {
         stats.tracks = tracker.tracks.size
         stats.lostTracks = tracker.tracks.count { it.isLost }
         stats.nccTracks = tracker.tracks.count { it.isRelocalized }
+        stats.motionInliers = if (useCameraMotion) cameraMotion.lastInliers else -1
         stats.detectSize = det
     }
 }
