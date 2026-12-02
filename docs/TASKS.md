@@ -172,7 +172,7 @@ Por qué fallan (cálculo aproximado):
 	- Sin comprobar aún: grabar con "Depuración" activado (el vídeo no debe llevar ni los recuadros ni el texto), cambiar de cámara a mitad y salir de la app grabando.
 - [x] *Bug (2026-11-26): con el móvil en horizontal casi no se detectaban caras, ni siquiera cercanas.* La interfaz está fija en vertical y el fotograma también lo estaba, así que en horizontal las caras llegaban tumbadas a YuNet. Ahora el fotograma sigue la orientación física del móvil (`OrientationEventListener` → `camera/DeviceRotation`, con histéresis) y se endereza antes de detectar; la pantalla lo pinta girado al revés (ARCHITECTURE §3.1). Coste: un `Core.rotate` (~1 ms) solo en horizontal. *Tests:* 4 de `DeviceRotation` (31 en total en la app).
 	- *Nota:* la primera versión cerraba la app al abrirla. `FrameConverter` creaba un `Mat()` en el constructor, y `MainActivity` lo construye antes de cargar OpenCV (`OpenCVLoader.initLocal()` en `onCreate`): `UnsatisfiedLinkError`. **Regla:** nada que se construya como campo de `MainActivity` puede crear objetos de OpenCV en su constructor.
-	- [ ] **← lo compruebas tú:** en horizontal (hacia los dos lados) y boca abajo, con las dos cámaras, las caras se detectan y la pantalla se ve derecha. Un vídeo grabado en horizontal sale apaisado y derecho. Con la frontal, el espejo debe seguir siendo izquierda ↔ derecha.
+	- [x] En horizontal (hacia los dos lados) y boca abajo, con las dos cámaras, las caras se detectan y la pantalla se ve derecha. Un vídeo grabado en horizontal sale apaisado y derecho. Con la frontal, el espejo sigue siendo izquierda ↔ derecha. Comprobado en el POCO (tag `h3`).
 - [x] *Ajuste tras probarlo:* en las caras lejanas, el pixelado apenas se distinguía de la cara sin tapar (8 bloques de 3–4 px). Ahora hay un bloque mínimo, `PIXELATE_MIN_BLOCK_PX` = 8 px: una cara lejana queda con menos bloques y más gruesos (ARCHITECTURE §3.4). Está en los dos lados (`Geometry.blockCounts` y `lab/anon/boxes.py::block_counts`), con los mismos casos de test.
 - *Probado y revertido (2026-11-26): detección extra para caras inclinadas.* Queda pendiente; se retomará si hace falta.
 	- **Problema:** con la cabeza inclinada a ~45° o más (en un selfie de grupo, por ejemplo), YuNet no detecta la cara en el móvil y queda sin tapar.
@@ -196,9 +196,50 @@ Por qué fallan (cálculo aproximado):
 Cada uno es independiente. El orden sugerido es el de la lista.
 
 **4a. Viola-Jones**
-- [ ] [lab, opcional] Imagen integral y evaluación de características Haar en NumPy, como ejercicio, comparada con OpenCV.
-- [ ] [and] `HaarFaceDetector`: cascada frontal + perfil + perfil espejado, con NMS.
-- [ ] [and] Interruptor YuNet / clásico en la interfaz, con el aviso "modo clásico (demo)".
+
+Cascadas: `haarcascade_frontalface_default.xml` (ventana de 24×24, 25 etapas, 2913 tocones) y `haarcascade_profileface.xml` (20×20, 26 etapas). Están copiadas de `opencv-python` (sin descargar nada) a `android/app/src/main/assets/cascades/`, y `lab/` usa esos mismos ficheros (`config.HAAR_FRONTAL`, `config.HAAR_PROFILE`). Llevan su licencia (Intel, tipo BSD) dentro del XML.
+
+- [x] [lab] `lab/anon/haar.py`: el detector Viola-Jones entero en NumPy (sin entrenamiento; la cascada se lee del XML de OpenCV):
+	- imagen integral y de cuadrados, y suma de un rectángulo con 4 accesos;
+	- lectura del XML: etapas, tocones (umbral y dos hojas) y características (2–3 rectángulos con peso);
+	- normalización por la σ de la ventana, rechazo temprano por etapas y pirámide de escalas;
+	- `group_rectangles` (el `minNeighbors`) y el recorte al borde.
+	- *Detalles de OpenCV que hubo que copiar para dar exactamente lo mismo:*
+		- la pirámide reduce la imagen, no la ventana;
+		- el paso es de 2 px con escala < 2;
+		- si una ventana cae en la primera etapa, se salta la siguiente;
+		- las ventanas con σ ≤ 10 se descartan;
+		- a los umbrales de etapa se les resta 1e-5;
+		- las características van en float32 y las sumas de etapa en float64;
+		- **se agrupa antes de recortar al borde** (al revés sale una caja 3 px más baja).
+	- *Tests* (`test_haar.py`, 15 + 1 opcional):
+		- integral igual que `cv2.integral2`;
+		- lectura del XML;
+		- **con la cascada recortada a 5, 8 y 12 etapas sobre una textura sintética, las mismas ventanas que `cv2.CascadeClassifier`, una a una (cientos), con la misma suma de la última etapa, y las mismas agrupadas**;
+		- con la cascada entera, lo mismo que OpenCV;
+		- `group_rectangles` igual que `cv2.groupRectangles`.
+		- El opcional compara con caras reales si hay imágenes en `data/caras/` (fuera de git).
+	- Comprobado además a mano con un selfie de grupo (710×533): frontal y perfil, idénticas a OpenCV, tanto sin agrupar (261 y 31 ventanas) como agrupadas.
+	- Es lento (unos 20–30 s para una foto de 710×533): sirve para aprender, no para la app.
+- [x] [lab] `lab/anon/nms.py`: NMS greedy, igual que `cv2.dnn.NMSBoxes` (test con cajas aleatorias). Gemelo de `detect/Nms.kt`, con los mismos casos de test.
+- [x] [and] `HaarFaceDetector`: frontal ∪ perfil ∪ perfil sobre la imagen espejada, con NMS (IoU 0,3).
+	- Puntuación para el NMS: los votos de cada detección (`detectMultiScale2`).
+	- Parámetros: `HAAR_SCALE_FACTOR` = 1,1, `HAAR_MIN_NEIGHBORS` = 3 y `CLASSIC_NMS_IOU` = 0,3, iguales en `config.py` (lo comprueba un test).
+	- *Bug (2026-12-02): la imagen se congelaba al pasar al modo clásico.* Sin detecciones, `detectMultiScale2` deja los votos como un `MatOfInt` vacío y sin memoria (0×1, `data = null`), y `MatOfInt.toArray()` lanza `RuntimeException` en vez de devolver un array vacío. Cada fotograma sin caras se descartaba (fail-closed: no se mostraba nada sin tapar) y la pantalla se quedaba en el último pintado. Ahora, si no hay cajas, no se leen los votos. **Ojo con `MatOfX.toArray()` en resultados que pueden venir vacíos.**
+- [x] [and] Botón "Detector: YuNet / clásico (Haar)" en "Depuración".
+	- En modo clásico aparece arriba el aviso "Modo clásico (demo): deja escapar más caras". No acaba en el vídeo.
+	- El modo clásico arranca con la detección a 320 px (`CLASSIC_DETECT_LONG_SIDE`), porque las tres cascadas a 640 px serían lentas; el botón de resolución sigue funcionando.
+	- El deslizador del umbral se desactiva, porque es de YuNet.
+- [x] *Hecho:* en el POCO, el modo clásico tapa caras de frente y de perfil, se ven sus fps (etapa "det"), y se nota dónde se queda corto frente a YuNet. Comprobado el 2026-12-02:
+	- **~12 fps** a 320 px (YuNet a 640: ~24);
+	- detecta claramente peor que YuNet;
+	- sirve como demostración para comentarlo en clase.
+	- *Si se quiere más rendimiento (no hecho):*
+		- `minSize` (~36 px a 320) para saltarse las escalas pequeñas, que son las que más cuestan: ~2× en "det";
+		- `scaleFactor` 1,2: ~1,7×;
+		- las tres cascadas en hilos paralelos;
+		- cascadas LBP (hay que descargarlas);
+		- quitar o alternar el perfil, o buscar solo alrededor de los tracks. Estas dos últimas tocan el principio 2, así que hay que decidirlas antes.
 
 **4b. HOG+SVM propio** ⛔ D2
 - [ ] [lab] `hog.py` en NumPy:
@@ -211,8 +252,42 @@ Cada uno es independiente. El orden sugerido es el de la lista.
 - [ ] [and] `HogFaceDetector` (`setSVMDetector`) y `ClassicFaceDetector` = Haar ∪ HOG + NMS.
 
 **4c. NCC → tracker v2**
-- [ ] [lab] `ncc.py` en NumPy. *Test:* frente a `cv2.matchTemplate`, diferencia < 1e-4.
-- [ ] [and] `NccRelocalizer`: cuando el detector no encuentra un track, se busca por NCC en una ventana de 2× y se acepta si NCC ≥ 0,5.
+- [x] [lab] `lab/anon/ncc.py`: `ncc_map` (como `matchTemplate` con `TM_CCOEFF_NORMED`) y `best_match`, en NumPy.
+	- El numerador es la correlación con la plantilla centrada.
+	- El denominador sale de las imágenes integrales del Viola-Jones (`haar.integral_images`).
+	- *Tests* (`test_ncc.py`, 8):
+		- frente a `cv2.matchTemplate`, diferencia < 1e-4 con plantillas de 8×8 a 40×32;
+		- encuentra un trozo de la propia imagen con NCC = 1;
+		- no cambia si cambian el brillo y el contraste;
+		- sigue a la plantilla cuando la imagen se desplaza;
+		- con una ventana lisa da 0, como OpenCV.
+	- *Descubierto al probar:* **con una plantilla lisa, OpenCV devuelve 1 en todas partes** (un caso especial de `templmatch.cpp`). Se copia en `ncc.py`, y la app no guarda plantillas lisas: encajarían en cualquier sitio.
+- [x] [and] Tracker v2 (detalles en ARCHITECTURE §3.5b):
+	- `Tracker.update(detecciones, relocalizer)` en Kotlin puro, con la interfaz `Relocalizer`, y `NccRelocalizer` con OpenCV (`matchTemplate` en gris a 320 px).
+	- Ventana de 2× alrededor de la predicción (`nccSearchRect`) y NCC ≥ 0,5.
+	- La NCC mantiene vivo el track hasta `TRACK_NCC_MAX_AGE` = 24 fotogramas (~1 s) sin YuNet (decidido contigo); si deja de encontrarlo, se borra a los 5, como en el v1.
+	- Plantillas: solo de detecciones de YuNet, cada 5 fotogramas, en memoria; ni lisas ni de menos de 12 px.
+	- Si la NCC cae sobre una cara que YuNet sí detecta en ese fotograma, se descarta (sería otra persona).
+	- Botón "Tracker: v2 (NCC) / v1 (sin NCC)" en "Depuración", para comparar. En el overlay, los tracks encontrados por NCC salen en cian.
+	- *Tests JUnit:* 5 del tracker v2 con un `Relocalizer` falso (44 en total en la app):
+		- sigue a la cara más allá de `maxAge` y se borra al pasar `nccMaxAge`;
+		- sin NCC se borra a los `maxAge`;
+		- no roba la cara de otra persona;
+		- al volver a detectarla, los contadores vuelven a cero;
+		- busca alrededor de la predicción.
+	- Y 3 de `nccSearchRect`.
+- [x] *Hecho (probado en el POCO el 2026-12-02): no convence, así que queda **apagado por defecto** (`TRACK_USE_NCC` = false).*
+	- Al hacer desaparecer la cara, la máscara de la NCC se iba detrás de otros objetos. La NCC siempre encuentra un máximo en la ventana y no sabe qué es una cara; con 0,5, un trozo de fondo con textura lo supera.
+	- Sigue en el código y se puede encender con "Tracker" en "Depuración", para enseñar en clase cómo falla.
+	- Si se retoma, las mejoras serían:
+		- umbral de 0,7–0,8;
+		- menos vida (~8 fotogramas);
+		- exigir que el máximo destaque sobre el segundo mejor.
+	- *Usos de la NCC que encajan mejor*, porque su error solo tapa de más o lo revisa una persona:
+		- vigilar los tracks en `VISIBLE` (H6/H7): si su aspecto cambia de golpe, el tracker ha saltado de persona y se vuelve a `ANON`;
+		- seguir matrículas entre detecciones (H5), que son rígidas, planas y con textura;
+		- propagar cajas en la herramienta de anotación (H8).
+	- **No** sirve para la lista blanca: mide parecido de píxeles, no identidad, y un error destaparía a un desconocido (principio 7).
 
 **4d. ORB + RANSAC → tracker v3**
 - [ ] [lab] `orb_homography.py`:

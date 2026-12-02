@@ -43,7 +43,13 @@ models/    modelos entrenados por nosotros (fuera de git)
 Dentro de la app:
 - **Cambiar cámara** alterna entre la trasera y la frontal.
 - **Grabar** guarda en `Movies/Outis` un MP4 sin audio con lo mismo que se ve en pantalla, ya pixelado. Mientras graba, arriba aparece un cronómetro rojo. Necesita Android 10 o superior; en versiones anteriores el botón no aparece.
-- **Depuración** muestra los fps y el tiempo de cada etapa, y abre un panel para cambiar el umbral de YuNet y la resolución de detección. También dibuja lo que se está tapando con el número de cada track: en verde si la cara se ha detectado en ese fotograma y en naranja si se ha perdido y se sigue tapando por si acaso.
+- **Depuración** muestra los fps y el tiempo de cada etapa, y abre un panel para cambiar el umbral de YuNet, la resolución de detección, el detector y el tracker.
+	- Detector: YuNet o el modo clásico (Viola-Jones con cascadas Haar). El modo clásico es una demostración y deja escapar más caras; mientras está activo, arriba aparece un aviso.
+	- Tracker: v1 (por defecto) o v2, que intenta volver a encontrar por NCC las caras que YuNet pierde. El v2 es experimental: cuando la cara desaparece, a veces sigue a otros objetos.
+	- Sobre la imagen, dibuja lo que se está tapando con el número de cada track:
+		- verde: la cara se ha detectado en ese fotograma;
+		- cian: YuNet la ha perdido, pero la NCC la ha encontrado;
+		- naranja: no la encuentra ninguno de los dos y se sigue tapando por si acaso, en la posición predicha.
 
 ### Compilar desde la terminal
 
@@ -127,4 +133,7 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 
 - `data/` y `models/` no van a git, ni tampoco ningún vídeo o imagen con caras o matrículas reales.
 - Los tests usan solo imágenes sintéticas.
-- Modelos de terceros incluidos: **YuNet** (`face_detection_yunet_2023mar.onnx`, de [opencv_zoo](https://github.com/opencv/opencv_zoo), licencia MIT, en `android/app/src/main/assets/`).
+- Modelos de terceros incluidos, en `android/app/src/main/assets/`:
+	- **YuNet** (`face_detection_yunet_2023mar.onnx`, de [opencv_zoo](https://github.com/opencv/opencv_zoo), licencia MIT);
+	- **cascadas Haar** de OpenCV (`cascades/haarcascade_frontalface_default.xml` y `haarcascade_profileface.xml`, licencia Intel tipo BSD dentro del XML).
+- `lab/tests/test_haar.py` tiene un test opcional con caras reales: pon imágenes en `data/caras/` (fuera de git) y comprobará que el Viola-Jones en NumPy da lo mismo que OpenCV.

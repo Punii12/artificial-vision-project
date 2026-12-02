@@ -8,5 +8,17 @@ import dev.outis.geom.Box
  */
 class DebugOverlay(val lines: List<String>, val boxes: List<DebugBox>)
 
-/** Caja en coordenadas del fotograma. `lost`: track que no se ha detectado en este fotograma. */
-class DebugBox(val box: Box, val label: String, val lost: Boolean)
+/** Cómo sabe el tracker dónde está la cara en este fotograma. Cada uno se pinta de un color. */
+enum class TrackState {
+    /** YuNet la ha detectado (verde). */
+    DETECTED,
+
+    /** YuNet no, pero la NCC la ha encontrado (cian). */
+    RELOCALIZED,
+
+    /** Ni YuNet ni la NCC: posición predicha a velocidad constante (naranja). */
+    PREDICTED,
+}
+
+/** Caja en coordenadas del fotograma. */
+class DebugBox(val box: Box, val label: String, val state: TrackState)

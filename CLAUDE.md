@@ -110,7 +110,9 @@ Todo ocurre en el mismo sistema de coordenadas: se rota **antes** de detectar. E
 - **v2 (NCC):**
 	- Cada track guarda una plantilla en gris.
 	- Se busca en una ventana de 2× el tamaño alrededor de la predicción.
-	- Se acepta si NCC ≥ 0,5. La plantilla se actualiza cada pocos fotogramas.
+	- Se acepta si NCC ≥ 0,5. La plantilla se actualiza cada pocos fotogramas, y solo con detecciones de YuNet, para que no derive.
+	- Mientras la NCC encuentre la cara, el track sigue vivo hasta `TRACK_NCC_MAX_AGE` (24 fotogramas, ≈ 1 s) sin YuNet. Si deja de encontrarla, se borra a los `MAX_AGE` como en el v1 (decidido con el usuario el 2026-12-02).
+	- **Apagado por defecto** (`TRACK_USE_NCC`). Al probarlo, la máscara seguía a otros objetos cuando la cara desaparecía. Se puede encender desde "Depuración" para compararlo.
 - **v3 (homografía):**
 	- ORB + RANSAC entre fotogramas consecutivos, usando solo puntos fuera de las cajas.
 	- El centro del track se predice con H_t. Si hay pocos inliers, se usa la identidad.

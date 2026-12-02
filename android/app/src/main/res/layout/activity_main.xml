@@ -26,6 +26,21 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
+    <!-- Aviso del modo clásico. Es una vista encima de la SurfaceView: no acaba en el vídeo. -->
+    <TextView
+        android:id="@+id/classicWarning"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="56dp"
+        android:background="#CCFF9800"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="4dp"
+        android:text="@string/classic_warning"
+        android:textColor="@android:color/black"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/status"
         android:layout_width="wrap_content"
@@ -63,6 +78,16 @@
 
         <Button
             android:id="@+id/detectSize"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <Button
+            android:id="@+id/detectMode"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <Button
+            android:id="@+id/trackerMode"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content" />
     </LinearLayout>

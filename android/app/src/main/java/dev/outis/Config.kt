@@ -39,6 +39,26 @@ object Config {
     const val YUNET_NMS_THRESHOLD = 0.3f
     const val YUNET_TOP_K = 5000
 
+    // --- Modo clásico (demo): Viola-Jones (CLAUDE.md §5.1) ---
+
+    const val HAAR_FRONTAL_ASSET = "cascades/haarcascade_frontalface_default.xml"
+    const val HAAR_PROFILE_ASSET = "cascades/haarcascade_profileface.xml"
+
+    /** Cada escala de la pirámide es 1,1 veces más pequeña que la anterior (CLAUDE.md: 1,1–1,2). */
+    const val HAAR_SCALE_FACTOR = 1.1
+
+    /** Detecciones solapadas que hacen falta para aceptar una cara (CLAUDE.md: 2–3). */
+    const val HAAR_MIN_NEIGHBORS = 3
+
+    /** NMS sobre la unión de frontal, perfil y perfil espejado. */
+    const val CLASSIC_NMS_IOU = 0.3f
+
+    /**
+     * Lado largo de la imagen de detección al pasar al modo clásico: las tres cascadas a 640 px serían
+     * demasiado lentas. Se puede cambiar luego con el botón de "Depuración", como en YuNet.
+     */
+    const val CLASSIC_DETECT_LONG_SIDE = 320
+
     // --- Tracker v1 (ARCHITECTURE §2 y §3.5) ---
 
     /** IoU mínimo para asociar una detección a un track. Por debajo, la detección abre un track nuevo. */
@@ -60,6 +80,46 @@ object Config {
      * la velocidad es más suave pero tarda más en ajustarse.
      */
     const val TRACK_VELOCITY_SMOOTHING = 0.5f
+
+    // --- Tracker v2: relocalización por NCC (CLAUDE.md §5.2, ARCHITECTURE §3.5b) ---
+
+    /**
+     * Tracker v2 (NCC) apagado por defecto (decidido con el usuario el 2026-12-02): al probarlo, cuando la cara
+     * desaparecía, la máscara se iba detrás de otros objetos. La NCC siempre encuentra un máximo, y no sabe
+     * qué es una cara. Se puede encender desde "Depuración" para compararlo con el v1.
+     */
+    const val TRACK_USE_NCC = false
+
+    /**
+     * Fotogramas que la NCC puede mantener vivo un track sin que YuNet lo detecte: 24 ≈ 1 s a 24 fps
+     * (decidido con el usuario el 2026-12-02). Cubre giros de cabeza o perfiles breves. Si la NCC deja de
+     * encontrarlo, se borra a los TRACK_MAX_AGE fotogramas, como en el v1.
+     */
+    const val TRACK_NCC_MAX_AGE = 24
+
+    /** Lado largo de la imagen en gris donde se busca por NCC. Reducida: las plantillas salen pequeñas y la búsqueda, barata. */
+    const val NCC_LONG_SIDE = 320
+
+    /** La búsqueda se hace en una ventana de este número de veces el tamaño de la plantilla, centrada en la predicción. */
+    const val NCC_SEARCH_SCALE = 2f
+
+    /** NCC mínima para aceptar que se ha encontrado la cara (CLAUDE.md §5.2). */
+    const val NCC_MIN_SCORE = 0.5f
+
+    /**
+     * Cada cuántos fotogramas se renueva la plantilla mientras YuNet sigue detectando la cara. Solo se toma
+     * de detecciones de YuNet, nunca de lo que encuentra la NCC, para que no se vaya desviando hacia el fondo.
+     */
+    const val NCC_TEMPLATE_EVERY = 5
+
+    /** Lado mínimo de una plantilla (en la imagen de NCC). Con menos píxeles, la NCC encaja en cualquier sitio. */
+    const val NCC_MIN_TEMPLATE_PX = 12
+
+    /**
+     * Desviación típica mínima (niveles de gris) de una plantilla. Una plantilla lisa no se guarda: con ella,
+     * OpenCV devuelve NCC = 1 en todas partes (lab/anon/ncc.py, test_ncc.py).
+     */
+    const val NCC_MIN_TEMPLATE_STD = 5.0
 
     // --- Anonimización ---
 

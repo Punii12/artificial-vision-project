@@ -27,6 +27,7 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
         setShadowLayer(TEXT_SHADOW_PX, 0f, 0f, Color.BLACK)
     }
     private val trackPaint = boxPaint(Color.GREEN)
+    private val nccPaint = boxPaint(Color.CYAN)
     private val lostPaint = boxPaint(LOST_COLOR)
 
     init {
@@ -84,7 +85,12 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
         for (b in overlay.boxes) {
             val left = dst.left + b.box.x * sx
             val top = dst.top + b.box.y * sy
-            canvas.drawRect(left, top, dst.left + b.box.right * sx, dst.top + b.box.bottom * sy, if (b.lost) lostPaint else trackPaint)
+            val paint = when (b.state) {
+                TrackState.DETECTED -> trackPaint
+                TrackState.RELOCALIZED -> nccPaint
+                TrackState.PREDICTED -> lostPaint
+            }
+            canvas.drawRect(left, top, dst.left + b.box.right * sx, dst.top + b.box.bottom * sy, paint)
             canvas.drawText(b.label, left + LABEL_INSET_PX, top + TEXT_SIZE_PX, textPaint)
         }
         canvas.restore()

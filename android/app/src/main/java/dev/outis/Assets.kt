@@ -11,6 +11,7 @@ object Assets {
      */
     fun copyToFiles(context: Context, name: String): File {
         val out = File(context.filesDir, name)
+        out.parentFile?.mkdirs()   // para los que van en subcarpetas, como cascades/
         context.assets.open(name).use { input ->
             out.outputStream().use { input.copyTo(it) }
         }

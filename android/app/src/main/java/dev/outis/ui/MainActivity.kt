@@ -25,6 +25,7 @@ import dev.outis.camera.CameraController
 import dev.outis.camera.DeviceRotation
 import dev.outis.camera.FrameConverter
 import dev.outis.databinding.ActivityMainBinding
+import dev.outis.detect.HaarFaceDetector
 import dev.outis.detect.YuNetFaceDetector
 import dev.outis.geom.IntSize
 import dev.outis.record.Recorder
@@ -34,6 +35,7 @@ import dev.outis.render.FrameBitmap
 import dev.outis.render.FrameStats
 import dev.outis.render.Stage
 import dev.outis.render.SurfaceRenderer
+import dev.outis.render.TrackState
 import org.opencv.android.OpenCVLoader
 import org.opencv.core.Core
 import java.util.concurrent.ExecutorService
@@ -47,7 +49,12 @@ class MainActivity : ComponentActivity() {
 
     // Solo se crean si OpenCV carga bien.
     private var detector: YuNetFaceDetector? = null
+    private var classicDetector: HaarFaceDetector? = null
     private var pipeline: Pipeline? = null
+
+    /** Modo clásico (Haar) en vez de YuNet. Se cambia desde "Depuración". */
+    @Volatile
+    private var classic = false
     private var camera: CameraController? = null
 
     // Solo se crea con Android 10 o superior (MediaStore sin permisos). Sin él, no hay botón de grabar.
@@ -104,6 +111,10 @@ class MainActivity : ComponentActivity() {
 
         val yunet = YuNetFaceDetector(Assets.copyToFiles(this, Config.YUNET_ASSET).absolutePath)
         detector = yunet
+        classicDetector = HaarFaceDetector(
+            Assets.copyToFiles(this, Config.HAAR_FRONTAL_ASSET).absolutePath,
+            Assets.copyToFiles(this, Config.HAAR_PROFILE_ASSET).absolutePath,
+        )
         pipeline = Pipeline(yunet)
         camera = CameraController(this, this, analysisExecutor, ::analyze) { e ->
             Log.e(TAG, "Error de cámara", e)
@@ -155,6 +166,7 @@ class MainActivity : ComponentActivity() {
 
             pipeline.process(rgba, stats)
             stats.threshold = detector?.scoreThreshold ?: 0f
+            stats.classic = classic
             lastFrameSize = IntSize(rgba.cols(), rgba.rows())
 
             // El mismo bitmap anonimizado va a la pantalla y al vídeo. El overlay de depuración solo a la pantalla.
@@ -239,12 +251,20 @@ class MainActivity : ComponentActivity() {
 
     private fun toast(@StringRes text: Int) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
-    /** Hilo de análisis: estadísticas y, por cada track, lo que se está tapando con su id (naranja = perdido). */
+    /**
+     * Hilo de análisis: estadísticas y, por cada track, lo que se está tapando con su id. Verde = detectado
+     * por YuNet; cian = encontrado por NCC (con los fotogramas que lleva sin YuNet); naranja = predicho
+     * (con los fotogramas que lleva sin medirse).
+     */
     private fun debugOverlay(pipeline: Pipeline): DebugOverlay {
         val tracker = pipeline.tracker
         val boxes = tracker.tracks.map { t ->
-            val label = if (t.isLost) "#${t.id} perdido ${t.misses}/${Config.TRACK_MAX_AGE}" else "#${t.id}"
-            DebugBox(tracker.coverBox(t), label, t.isLost)
+            val (label, state) = when {
+                !t.isLost -> "#${t.id}" to TrackState.DETECTED
+                t.isRelocalized -> "#${t.id} NCC ${t.misses}/${Config.TRACK_NCC_MAX_AGE}" to TrackState.RELOCALIZED
+                else -> "#${t.id} perdido ${t.sinceMeasured}/${Config.TRACK_MAX_AGE}" to TrackState.PREDICTED
+            }
+            DebugBox(tracker.coverBox(t), label, state)
         }
         return DebugOverlay(stats.lines(), boxes)
     }
@@ -282,6 +302,29 @@ class MainActivity : ComponentActivity() {
             val next = options[(options.indexOf(p.detectLongSide) + 1) % options.size]
             p.detectLongSide = next
             binding.detectSize.text = getString(R.string.detect_size, next)
+        }
+
+        // YuNet ↔ modo clásico. Cada uno arranca con su resolución de detección por defecto (las tres
+        // cascadas a 640 px serían demasiado lentas); luego se puede cambiar con el botón de arriba.
+        binding.detectMode.text = getString(R.string.detect_mode_yunet)
+        binding.detectMode.setOnClickListener {
+            val p = pipeline ?: return@setOnClickListener
+            val haar = classicDetector ?: return@setOnClickListener
+            classic = !classic
+            p.detector = if (classic) haar else yunet
+            p.detectLongSide = if (classic) Config.CLASSIC_DETECT_LONG_SIDE else Config.DETECT_LONG_SIDE
+            binding.detectSize.text = getString(R.string.detect_size, p.detectLongSide)
+            binding.detectMode.text = getString(if (classic) R.string.detect_mode_classic else R.string.detect_mode_yunet)
+            binding.classicWarning.isVisible = classic
+            binding.thresholdBar.isEnabled = !classic   // el umbral es de YuNet
+        }
+
+        // Tracker v1 ↔ v2 (NCC), para comparar en directo. Por defecto, v1 (Config.TRACK_USE_NCC).
+        binding.trackerMode.text = getString(if (Config.TRACK_USE_NCC) R.string.tracker_v2 else R.string.tracker_v1)
+        binding.trackerMode.setOnClickListener {
+            val p = pipeline ?: return@setOnClickListener
+            p.useNcc = !p.useNcc
+            binding.trackerMode.text = getString(if (p.useNcc) R.string.tracker_v2 else R.string.tracker_v1)
         }
     }
 

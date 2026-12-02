@@ -12,7 +12,9 @@ class TrackerTest {
 
     private val margin = 0.25f
     private val maxAge = 3
-    private fun tracker() = Tracker(iouMin = 0.3f, maxAge = maxAge, anonMargin = margin, velocitySmoothing = 0.5f)
+    private val nccMaxAge = 8
+    private fun tracker() =
+        Tracker(iouMin = 0.3f, maxAge = maxAge, nccMaxAge = nccMaxAge, anonMargin = margin, velocitySmoothing = 0.5f)
 
     private val face = Box(100f, 100f, 60f, 60f)
 
@@ -127,5 +129,89 @@ class TrackerTest {
                 if (f !in hidden) assertEquals(idB, tr.idOf(b))
             }
         }
+    }
+
+    // --- Tracker v2: relocalización por NCC (con un Relocalizer falso que "sabe" dónde está la cara) ---
+
+    /** La cara en el fotograma k: se mueve a saltos irregulares, que la velocidad constante no predice. */
+    private fun wander(k: Int) = face.copy(x = face.x + 7f * k, y = face.y + 4f * (k % 3))
+
+    /** Dónde está la cara "de verdad" en el fotograma actual (lo que devuelve la NCC falsa). */
+    private var currentTruth = face
+
+    @Test
+    fun `con NCC una cara que YuNet pierde sigue tapada donde la encuentra, mas alla de maxAge`() {
+        val tr = tracker()
+        tr.update(listOf(face))
+        val id = tr.idOf(face)
+        val ncc = Relocalizer { _, _ -> currentTruth }
+        for (k in 1..nccMaxAge) {
+            currentTruth = wander(k)
+            val cover = tr.update(emptyList(), ncc)
+            val track = tr.tracks.single()
+            assertTrue("cara sin tapar en el fotograma $k", cover.covers(currentTruth))
+            assertEquals(id, track.id)
+            assertTrue(track.isRelocalized)
+            assertEquals(k, track.misses)
+            assertEquals(0, track.sinceMeasured)
+        }
+        // Aunque la NCC la siga encontrando, sin YuNet no dura más de nccMaxAge: podría ser el fondo.
+        currentTruth = wander(nccMaxAge + 1)
+        assertTrue(tr.update(emptyList(), ncc).isEmpty())
+        assertTrue(tr.tracks.isEmpty())
+    }
+
+    @Test
+    fun `si la NCC deja de encontrarla, se borra a los maxAge fotogramas como en el v1`() {
+        val tr = tracker()
+        tr.update(listOf(face))
+        tr.update(emptyList()) { _, _ -> wander(1) }
+        tr.update(emptyList()) { _, _ -> wander(2) }
+        val lost = Relocalizer { _, _ -> null }
+        repeat(maxAge) {
+            assertEquals("aún se tapa", 1, tr.update(emptyList(), lost).size)
+            assertFalse(tr.tracks.single().isRelocalized)
+        }
+        assertTrue(tr.update(emptyList(), lost).isEmpty())
+    }
+
+    @Test
+    fun `la NCC no puede quedarse con la cara de otra persona que YuNet si ha detectado`() {
+        val tr = tracker()
+        val other = Box(400f, 300f, 60f, 60f)
+        tr.update(listOf(face, other))
+        val idFace = tr.idOf(face)
+        val otherMoved = other.copy(x = other.x + 3f)
+        // La NCC del track de `face` "encuentra" la cara de la otra persona: no vale.
+        val cover = tr.update(listOf(otherMoved)) { _, _ -> otherMoved }
+        val track = tr.tracks.single { it.id == idFace }
+        assertFalse(track.isRelocalized)
+        assertEquals(1, track.sinceMeasured)
+        assertTrue("sigue tapada donde se la esperaba", cover.covers(face))
+    }
+
+    @Test
+    fun `al volver a detectarla conserva el id y los contadores vuelven a cero`() {
+        val tr = tracker()
+        tr.update(listOf(face))
+        val id = tr.idOf(face)
+        for (k in 1..3) tr.update(emptyList()) { _, _ -> wander(k) }
+        tr.update(listOf(wander(4)))
+        val track = tr.tracks.single()
+        assertEquals(id, track.id)
+        assertEquals(0, track.misses)
+        assertEquals(0, track.sinceMeasured)
+    }
+
+    @Test
+    fun `la NCC busca alrededor de la posicion predicha`() {
+        // 10 px por fotograma a la derecha: tras 6 detecciones, la predicción del siguiente va ~10 px más allá.
+        val tr = tracker()
+        for (k in 0..5) tr.update(listOf(face.copy(x = face.x + 10f * k)))
+        var asked: Box? = null
+        tr.update(emptyList()) { _, predicted -> asked = predicted; null }
+        val expected = face.copy(x = face.x + 60f)
+        assertEquals(expected.x, asked!!.x, 1f)
+        assertEquals(expected.y, asked!!.y, 1e-3f)
     }
 }

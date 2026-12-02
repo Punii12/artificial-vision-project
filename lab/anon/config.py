@@ -12,6 +12,9 @@ DATA_DIR = REPO_ROOT / "data"        # vídeos e imágenes reales: fuera de git
 MODELS_DIR = REPO_ROOT / "models"    # modelos entrenados por nosotros: fuera de git
 ASSETS_DIR = REPO_ROOT / "android" / "app" / "src" / "main" / "assets"
 YUNET_MODEL = ASSETS_DIR / "yunet.onnx"   # el mismo fichero que usa la app
+CASCADES_DIR = ASSETS_DIR / "cascades"     # cascadas Haar de OpenCV (las mismas que usa la app)
+HAAR_FRONTAL = CASCADES_DIR / "haarcascade_frontalface_default.xml"
+HAAR_PROFILE = CASCADES_DIR / "haarcascade_profileface.xml"
 
 # --- Detección de caras (YuNet) ---
 DETECT_LONG_SIDE = 640                       # lado largo de la imagen que ve el detector (640 = sin reducir)
@@ -19,6 +22,11 @@ DETECT_LONG_SIDE_OPTIONS = (240, 320, 480, 640)
 YUNET_SCORE_THRESHOLD = 0.5                  # bajo a propósito: el recall manda (principio 2)
 YUNET_NMS_THRESHOLD = 0.3
 YUNET_TOP_K = 5000
+
+# --- Modo clásico: Viola-Jones (tema 8) ---
+HAAR_SCALE_FACTOR = 1.1                      # cada escala de la pirámide, 1,1 veces más pequeña
+HAAR_MIN_NEIGHBORS = 3                       # detecciones solapadas que hacen falta para aceptar una cara
+CLASSIC_NMS_IOU = 0.3                        # NMS sobre la unión de frontal, perfil y perfil espejado
 
 # --- Anonimización ---
 ANON_MARGIN = 0.15                           # cada lado crece esta fracción del tamaño de la caja (1,3×)

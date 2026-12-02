@@ -97,10 +97,12 @@ CameraX ImageAnalysis  (640×480, RGBA_8888 ya rotado por CameraX, STRATEGY_KEEP
 ```
 camera/      CameraController (CameraX), FrameConverter (ImageProxy RGBA → Mat, espejo, giro),
              copyRows y DeviceRotation (Kotlin puro)
-detect/      FaceDetector (interfaz), Detection, YuNetFaceDetector,
-             [hito 4] HaarFaceDetector, HogFaceDetector, ClassicFaceDetector (unión + NMS)
+detect/      FaceDetector (interfaz), Detection, YuNetFaceDetector, HaarFaceDetector (frontal ∪ perfil ∪ perfil
+             espejado + NMS), nms (Kotlin puro; gemelo de lab/anon/nms.py),
+             [hito 4b] HogFaceDetector, ClassicFaceDetector (Haar ∪ HOG + NMS)
 geom/        Box (con iou), IntRect, IntSize, Geometry (Kotlin puro; gemelo de lab/anon/boxes.py)
-track/       Track, Tracker, greedyIouMatch (Kotlin puro), [hito 4] NccRelocalizer, CameraMotion (ORB + RANSAC)
+track/       Track, Tracker, Relocalizer, greedyIouMatch, nccSearchRect (Kotlin puro), NccRelocalizer (OpenCV),
+             [hito 4d] CameraMotion (ORB + RANSAC)
 anonymize/   Pixelator
 render/      FrameBitmap (Mat → Bitmap, uno por fotograma), SurfaceRenderer (dibuja el fotograma y el overlay),
              FrameStats (fps y ms por etapa), DebugOverlay
@@ -116,7 +118,15 @@ interface FaceDetector {
 data class Detection(val box: Box, val score: Float, val landmarks: FloatArray?)  // YuNet: 5 puntos
 ```
 
-El modo de detección (YuNet o clásico) se cambia con un interruptor en la interfaz. Cuando está activo el modo clásico se muestra el aviso "modo clásico (demo)", porque tapa peor.
+El modo de detección (YuNet o clásico) se cambia con el botón "Detector" del panel de "Depuración". Cuando está activo el modo clásico se muestra arriba el aviso "Modo clásico (demo): deja escapar más caras", porque tapa peor. El aviso es una vista, así que no acaba en el vídeo.
+
+- `Pipeline.detector` se puede cambiar en marcha; se aplica en el siguiente fotograma, y el tracker sigue igual.
+- Al pasar al modo clásico, la detección baja a `CLASSIC_DETECT_LONG_SIDE` = 320 px, porque son tres cascadas. Al volver a YuNet, vuelve a 640 px. El botón de resolución sigue funcionando en los dos modos.
+- **`HaarFaceDetector` (decidido en el H4a):**
+	- se ejecutan tres cascadas: frontal, perfil y perfil sobre la imagen espejada, porque la de perfil solo ve un lado;
+	- las cajas de la imagen espejada se devuelven con x' = ancho − x − w;
+	- las tres listas se juntan con NMS (IoU 0,3), puntuando cada caja con sus votos (`detectMultiScale2`).
+	- Cada cascada equivale a `lab/anon/haar.py::detect`, que da exactamente lo mismo que OpenCV.
 
 ### 3.4 Pixelado
 
@@ -148,6 +158,41 @@ Tracker.update(detecciones en coordenadas del fotograma) → qué se tapa (cajas
 - **La velocidad se mide entre detecciones.** Si un track vuelve tras k fotogramas perdido, el desplazamiento se divide entre k + 1. Si se dividiera entre 1, la velocidad saldría multiplicada.
 - **No hace falta que un track se confirme** en varios fotogramas antes de taparlo (el `min_hits` de SORT): toda detección se tapa desde el primer fotograma. A cambio, un falso positivo deja un recuadro pixelado ~0,2 s, que se acepta por el principio 2.
 - Si un recuadro de un track perdido se solapa con una detección, se pixelan los dos. La zona común se pixela dos veces, y sigue siendo una media por bloques.
+
+### 3.5b Tracker v2: relocalización por NCC (decidido en el H4c, 2026-12-02)
+
+> **Apagado por defecto** (`TRACK_USE_NCC` = false). Al probarlo en el móvil, cuando la cara desaparecía, la máscara se iba detrás de otros objetos: la NCC siempre encuentra un máximo en la ventana, aunque la cara ya no esté. Sigue disponible desde "Depuración" para compararlo con el v1. Lo que sigue describe cómo funciona cuando se enciende.
+
+```
+por fotograma, ANTES de pixelar (la NCC necesita la cara, no la máscara):
+  NccRelocalizer.prepare(rgba)                     → gris a NCC_LONG_SIDE = 320 px
+  Tracker.update(detecciones, ncc)
+     track asociado    → detected: caja = detección; misses = 0; sinceMeasured = 0
+     track sin pareja  → misses + 1; ncc.find(id, predicha):
+                           plantilla en una ventana de 2× (nccSearchRect) alrededor de la predicha, matchTemplate
+                           NCC ≥ 0,5 y no cae sobre una detección de este fotograma → relocalized: caja = lo encontrado
+                           si no                                                    → sinceMeasured + 1
+     se borra si sinceMeasured > TRACK_MAX_AGE (5)  o  misses > TRACK_NCC_MAX_AGE (24)
+  NccRelocalizer.updateTemplates(tracks)           → plantilla de cada cara detectada (la 1.ª vez y cada 5 fotogramas)
+```
+
+- **Dos contadores.** `misses` cuenta los fotogramas sin YuNet. `sinceMeasured` cuenta los fotogramas sin ninguna medida, ni de YuNet ni de la NCC. Sin `Relocalizer` (botón "Tracker: v1" en "Depuración"), los dos van a la par y es exactamente el v1.
+- **La NCC alarga la vida de una máscara, pero no indefinidamente** (decidido con el usuario):
+	- mientras encuentre la cara, la máscara la sigue hasta `TRACK_NCC_MAX_AGE` = 24 fotogramas (~1 s) sin YuNet;
+	- si deja de encontrarla, se borra a los `TRACK_MAX_AGE` = 5, como en el v1.
+	- El tope es para que una plantilla enganchada al fondo no deje una máscara fantasma para siempre.
+- **La velocidad también se mide con lo que encuentra la NCC.** Es otra medida; se divide entre `sinceMeasured + 1`.
+- **Plantillas:**
+	- en gris y solo en memoria, una por track; se borran con él;
+	- se toman solo de detecciones de YuNet, nunca de lo que encuentra la NCC, para que no deriven hacia el fondo, y se renuevan cada `NCC_TEMPLATE_EVERY` = 5 fotogramas mientras se detecta;
+	- no se guardan si miden menos de 12 px de lado o si son lisas (σ < 5). Con una plantilla lisa, OpenCV devuelve NCC = 1 en todas partes (`test_ncc.py`).
+- **No robar caras.** Si lo que encuentra la NCC solapa (IoU ≥ 0,3) con una cara que YuNet sí ha detectado en ese fotograma, es otra persona, ya tapada y con su propio track. Se descarta.
+- **NCC = `Imgproc.matchTemplate(TM_CCOEFF_NORMED)`**, equivalente a `lab/anon/ncc.py::ncc_map`, hecha a mano con NumPy y comprobada frente a OpenCV (diferencia < 1e-4).
+- **Overlay:**
+	- el recuadro de un track encontrado por NCC sale en cian, con "#id NCC misses/24";
+	- el de uno predicho, en naranja, con "#id perdido sinceMeasured/5";
+	- la línea de tracks dice cuántos van "por NCC".
+	- El coste de la NCC va dentro de la etapa "trk".
 
 ### 3.6 Grabación (decidido en el H3)
 
@@ -183,7 +228,7 @@ botón Parar / salir de la app / error ─► Recorder.stop ─► IS_PENDING = 
 ## 4. `lab/`
 
 ```
-lab/anon/      config.py  pixelate.py  nms.py  hog.py  ncc.py  orb_homography.py  …  (primitivas propias)
+lab/anon/      config.py  boxes.py  pixelate.py  haar.py  nms.py  hog.py  ncc.py  orb_homography.py  …  (primitivas propias)
 lab/train/     train_face_svm.py  train_plate_svm.py
 lab/export/    export_models.py
 lab/explore/   yunet_webcam.py y otros scripts sueltos para probar ideas
@@ -215,7 +260,9 @@ lab/tests/     tests con imágenes sintéticas
 - `yunet.onnx`: `face_detection_yunet_2023mar.onnx` de opencv_zoo, con licencia MIT (en `yunet_LICENSE.txt`).
 	- 232 589 bytes; sha256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`.
 	- `lab/` usa este mismo fichero (`config.YUNET_MODEL`).
-- `cascades/*.xml`: las cascadas Haar de OpenCV, con licencia BSD.
+- `cascades/*.xml`: las cascadas Haar de OpenCV, copiadas de `opencv-python` 4.14 (`cv2.data.haarcascades`). Licencia Intel (tipo BSD), dentro del propio XML. `lab/` usa estos mismos ficheros (`config.HAAR_FRONTAL` y `config.HAAR_PROFILE`).
+	- `haarcascade_frontalface_default.xml`: 930 127 bytes; sha256 `0f7d4527844eb514d4a4948e822da90fbb16a34a0bbbbc6adc6498747a5aafb0`.
+	- `haarcascade_profileface.xml`: 828 514 bytes; sha256 `b39a4a3be45539db146a7fc1d3e761a292c196eb88421185e6a615b3055e612d`.
 
 ### (Opcional) Medición
 

@@ -5,6 +5,7 @@ import dev.outis.detect.FaceDetector
 import dev.outis.geom.Geometry
 import dev.outis.render.FrameStats
 import dev.outis.render.Stage
+import dev.outis.track.NccRelocalizer
 import dev.outis.track.Tracker
 import org.opencv.core.Mat
 import org.opencv.core.Size
@@ -14,9 +15,14 @@ import org.opencv.imgproc.Imgproc
  * El pipeline de Outis: un fotograma RGBA entra y sale anonimizado (en sitio).
  *
  * Si `process` lanza una excepción, ese fotograma NO debe mostrarse ni grabarse (principio 3).
- * Uso desde un solo hilo (el de análisis); `detectLongSide` se puede cambiar desde la interfaz.
+ * Uso desde un solo hilo (el de análisis); `detector` y `detectLongSide` se pueden cambiar desde la interfaz
+ * y se aplican en el siguiente fotograma.
  */
-class Pipeline(private val detector: FaceDetector) {
+class Pipeline(detector: FaceDetector) {
+
+    /** YuNet o el modo clásico (HaarFaceDetector). */
+    @Volatile
+    var detector: FaceDetector = detector
 
     @Volatile
     var detectLongSide: Int = Config.DETECT_LONG_SIDE
@@ -24,6 +30,11 @@ class Pipeline(private val detector: FaceDetector) {
     /** Trabaja en coordenadas del fotograma completo: cambiar `detectLongSide` no afecta a los tracks. */
     val tracker = Tracker()
 
+    /** Tracker v2: relocalización por NCC de las caras que YuNet pierde. Apagado por defecto (v1); se enciende desde "Depuración". */
+    @Volatile
+    var useNcc: Boolean = Config.TRACK_USE_NCC
+
+    private val ncc = NccRelocalizer()
     private val pixelator = Pixelator()
     private val small = Mat()
     private val bgr = Mat()
@@ -48,9 +59,19 @@ class Pipeline(private val detector: FaceDetector) {
         t = stats.mark(Stage.DETECT, t)
 
         // 3. Tracker. La única transformación entre la detección y el fotograma es el cambio de escala.
+        //    Con NCC (v2), los tracks que YuNet no encuentra se buscan por su plantilla. Va ANTES de pixelar:
+        //    las plantillas y la búsqueda necesitan la cara, no la máscara. Las plantillas solo viven en
+        //    memoria, mientras existe su track.
         val sx = frameW.toFloat() / det.width
         val sy = frameH.toFloat() / det.height
-        val cover = tracker.update(detections.map { it.box.scaled(sx, sy) })
+        val boxes = detections.map { it.box.scaled(sx, sy) }
+        val cover = if (useNcc) {
+            ncc.prepare(rgba)
+            tracker.update(boxes, ncc).also { ncc.updateTemplates(tracker.tracks) }
+        } else {
+            ncc.clear()
+            tracker.update(boxes)
+        }
         t = stats.mark(Stage.TRACK, t)
 
         // 4. Se tapa lo que dice el tracker: las detecciones de este fotograma ∪ los tracks perdidos
@@ -64,6 +85,7 @@ class Pipeline(private val detector: FaceDetector) {
         stats.faces = detections.size
         stats.tracks = tracker.tracks.size
         stats.lostTracks = tracker.tracks.count { it.isLost }
+        stats.nccTracks = tracker.tracks.count { it.isRelocalized }
         stats.detectSize = det
     }
 }

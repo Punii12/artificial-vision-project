@@ -26,8 +26,10 @@ class FrameStats {
     var faces = 0
     var tracks = 0
     var lostTracks = 0
+    var nccTracks = 0
     var detectSize = IntSize(0, 0)
     var threshold = 0f
+    var classic = false
 
     /** Anota el tiempo de `stage` desde `startNs` y devuelve el instante actual (para encadenar etapas). */
     fun mark(stage: Stage, startNs: Long): Long {
@@ -48,8 +50,9 @@ class FrameStats {
     fun lines(): List<String> = listOf(
         "%.1f fps".format(fps),
         Stage.entries.joinToString(" · ") { "${it.label} %.1f".format(stageMs[it.ordinal]) } + " ms",
-        "$faces caras · det ${detectSize.width}×${detectSize.height} · umbral %.2f".format(threshold),
-        "$tracks tracks · $lostTracks perdidos",
+        "$faces caras · det ${detectSize.width}×${detectSize.height} · " +
+            if (classic) "clásico (Haar)" else "YuNet, umbral %.2f".format(threshold),
+        "$tracks tracks · $lostTracks perdidos ($nccTracks por NCC)",
     )
 
     private fun smooth(old: Float, new: Float) = if (old == 0f) new else old + SMOOTHING * (new - old)
