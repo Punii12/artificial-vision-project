@@ -9,6 +9,7 @@ enum class Stage(val label: String) {
     PREPARE("prep"),
     DETECT("det"),
     MOTION("cam"),
+    CONSENT("cons"),
     PLATES("mat"),
     TRACK("trk"),
     PIXELATE("pix"),
@@ -32,6 +33,13 @@ class FrameStats {
     /** Caras con flujo óptico (YuNet cada FACE_DETECT_EVERY fotogramas) y si este fotograma lo ha sido. */
     var faceFlow = false
     var keyframe = true
+
+    /** Caras destapadas con consentimiento (gesto o lista blanca) en este fotograma. */
+    var visibleFaces = 0
+
+    /** Lo que tardó el último trabajo del consentimiento en su hilo (SFace, MediaPipe), y dónde corre MediaPipe. */
+    var consentMs = 0f
+    var palmsOn: String? = null
     var tracks = 0
     var lostTracks = 0
     var nccTracks = 0
@@ -73,8 +81,9 @@ class FrameStats {
         "$faces caras · det ${detectSize.width}×${detectSize.height} · " +
             (if (classic) "clásico (Haar)" else "YuNet, umbral %.2f".format(threshold)) +
             (if (faceFlow) " · cada ${Config.FACE_DETECT_EVERY} + flujo" else " · cada fotograma"),
-        "$tracks tracks · $lostTracks sin detección ($nccTracks seguidos por ${if (faceFlow) "flujo" else "NCC"})",
+        "$tracks tracks · $visibleFaces destapadas · $lostTracks sin detección ($nccTracks seguidos por ${if (faceFlow) "flujo" else "NCC"})",
         if (motionInliers < 0) "cámara: no" else "cámara: $motionInliers inliers",
+        "consentimiento: hilo %.0f ms · manos: %s".format(consentMs, palmsOn ?: "-"),
         if (plates < 0) "matrículas: no" else
             "matrículas: $plates · $cars vehículos · búsqueda %.0f ms".format(plateSearchMs),
     )

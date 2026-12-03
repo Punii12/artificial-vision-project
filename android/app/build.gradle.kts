@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.outis"
-        minSdk = 26
+        minSdk = 28   // MediaPipe tasks-vision 1.3 (gesto de consentimiento) lo exige; antes, 26
         targetSdk = 37
         versionCode = 1
         versionName = "0.0.1"
@@ -29,6 +29,11 @@ android {
     buildFeatures {
         viewBinding = true
     }
+
+    androidResources {
+        // MediaPipe lee el modelo de gestos directamente de assets: sin comprimir, para poder mapearlo en memoria.
+        noCompress += "task"
+    }
 }
 
 dependencies {
@@ -40,6 +45,7 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
 
     implementation(libs.opencv)
+    implementation(libs.mediapipe.tasks.vision)
 
     testImplementation(libs.junit)
 }

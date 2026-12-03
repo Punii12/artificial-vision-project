@@ -1,12 +1,14 @@
 package dev.outis.ui
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.view.OrientationEventListener
+import android.widget.EditText
 import android.widget.SeekBar
 import android.widget.Toast
 import androidx.annotation.StringRes
@@ -28,6 +30,11 @@ import dev.outis.databinding.ActivityMainBinding
 import dev.outis.detect.HaarFaceDetector
 import dev.outis.detect.PlateDetector
 import dev.outis.detect.PlateFinder
+import dev.outis.consent.Consent
+import dev.outis.consent.ConsentWorker
+import dev.outis.consent.Enrollment
+import dev.outis.consent.SFaceEmbedder
+import dev.outis.consent.WhitelistStore
 import dev.outis.detect.PlateWorker
 import dev.outis.detect.YuNetFaceDetector
 import dev.outis.detect.label
@@ -128,7 +135,28 @@ class MainActivity : ComponentActivity() {
             toast(R.string.plates_missing)
             null
         }
-        pipeline = Pipeline(yunet, plates)
+        // Consentimiento (H6, H7). Los modelos no van en git: si falta SFace no hay lista blanca, y si falta el de
+        // gestos no hay gesto. Sin ninguno, se tapa todo, como siempre.
+        val sface = try {
+            SFaceEmbedder(Assets.copyToFiles(this, Config.SFACE_ASSET).absolutePath)
+        } catch (e: Exception) {
+            Log.w(TAG, "Sin SFace (${Config.SFACE_ASSET}): no hay lista blanca", e)
+            null
+        }
+        // MediaPipe se crea en el hilo del consentimiento (ConsentWorker); aquí solo se mira si está su modelo.
+        val gesture = try {
+            assets.open(Config.GESTURE_ASSET).close()
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Sin el modelo de gestos (${Config.GESTURE_ASSET}): no hay gesto", e)
+            false
+        }
+        if (sface == null || !gesture) toast(R.string.consent_missing)
+        val store = WhitelistStore(java.io.File(filesDir, WHITELIST_FILE))
+        val consentWorker = if (sface != null || gesture) ConsentWorker(this, sface, gesture) else null
+        pipeline = Pipeline(yunet, plates, consentWorker, store).also { p ->
+            p.onEnrollment = { e, status -> runOnUiThread { showEnrollment(e, status) } }
+        }
         camera = CameraController(this, this, analysisExecutor, ::analyze) { e ->
             Log.e(TAG, "Error de cámara", e)
             showStatus(getString(R.string.camera_error))
@@ -267,18 +295,26 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Hilo de análisis: estadísticas y, por cada track, lo que se está tapando con su id. Verde = detectado
-     * por YuNet; cian = encontrado por NCC (con los fotogramas que lleva sin YuNet); naranja = predicho
-     * (con los fotogramas que lleva sin medirse).
+     * por YuNet; cian = seguido por flujo o NCC (con los fotogramas que lleva sin YuNet); naranja = predicho
+     * (con los fotogramas que lleva sin medirse); blanco = destapado con consentimiento.
      */
     private fun debugOverlay(pipeline: Pipeline): DebugOverlay {
         val tracker = pipeline.tracker
         val flow = pipeline.useFaceFlow
+        val consent = pipeline.consent
+        val now = System.nanoTime() / 1_000_000
+        val list = pipeline.whitelist?.current
         val boxes = tracker.tracks.map { t ->
-            val (label, state) = when {
-                !t.isLost -> "#${t.id}" to TrackState.DETECTED
+            val palm = consent.palmProgressMs(t.id, now)?.let { " palma %.1f/%.0f s".format(it / 1000f, Config.PALM_HOLD_MS / 1000f) }.orEmpty()
+            val (label, state) = when (val c = consent.consent(t.id)) {
+                Consent.Gesture -> "#${t.id} destapada (gesto)" to TrackState.VISIBLE
+                is Consent.Whitelisted -> "#${t.id} destapada: ${list?.name(c.personId) ?: "?"}" to TrackState.VISIBLE
+                null -> when {
+                !t.isLost -> "#${t.id}$palm" to TrackState.DETECTED
                 t.isRelocalized && flow -> "#${t.id} flujo ${t.misses}/${Config.FACE_FLOW_MAX_MISSES}" to TrackState.RELOCALIZED
                 t.isRelocalized -> "#${t.id} NCC ${t.misses}/${Config.TRACK_NCC_MAX_AGE}" to TrackState.RELOCALIZED
                 else -> "#${t.id} perdido ${t.sinceMeasured}/${Config.TRACK_MAX_AGE}" to TrackState.PREDICTED
+                }
             }
             DebugBox(tracker.coverBox(t), label, state)
         }
@@ -303,6 +339,20 @@ class MainActivity : ComponentActivity() {
         binding.debugToggle.setOnClickListener {
             debug = !debug
             binding.debugPanel.isVisible = debug
+        }
+
+        // Lista blanca: alta (con consentimiento explícito) y borrado. Solo si está SFace.
+        binding.whitelistButton.isVisible = pipeline?.canRecognize == true
+        binding.whitelistButton.setOnClickListener { showWhitelist() }
+        binding.enrollStatus.setOnClickListener { cancelEnrollment() }
+
+        // Consentimiento sí/no: con "no", se tapa todo (también a quien esté en la lista blanca).
+        binding.consentMode.isVisible = pipeline?.useConsent == true
+        binding.consentMode.text = getString(R.string.consent_on)
+        binding.consentMode.setOnClickListener {
+            val p = pipeline ?: return@setOnClickListener
+            p.useConsent = !p.useConsent
+            binding.consentMode.text = getString(if (p.useConsent) R.string.consent_on else R.string.consent_off)
         }
 
         binding.thresholdBar.progress = (yunet.scoreThreshold * 100).toInt()
@@ -383,6 +433,94 @@ class MainActivity : ComponentActivity() {
     private fun faceFlowLabel(on: Boolean): String =
         if (on) getString(R.string.face_flow_on, Config.FACE_DETECT_EVERY) else getString(R.string.face_flow_off)
 
+    // --- Lista blanca (hilo principal) ---
+
+    /** Las personas dadas de alta: tocar una la borra (tras confirmarlo). "Dar de alta" empieza un alta. */
+    private fun showWhitelist() {
+        val store = pipeline?.whitelist ?: return
+        val people = store.current.people
+        val names = people.map { getString(R.string.whitelist_item, it.name) }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(if (people.isEmpty()) R.string.whitelist_empty else R.string.whitelist_title)
+            .setItems(names) { _, i -> confirmRemove(people[i].id, people[i].name) }
+            .setPositiveButton(R.string.whitelist_add) { _, _ -> askEnrollmentConsent() }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun confirmRemove(personId: Int, name: String) {
+        AlertDialog.Builder(this)
+            .setMessage(getString(R.string.whitelist_remove_confirm, name))
+            .setPositiveButton(R.string.whitelist_remove) { _, _ ->
+                try {
+                    pipeline?.whitelist?.remove(personId)
+                    toast(R.string.whitelist_removed)
+                } catch (e: Exception) {
+                    Log.e(TAG, "No se pudo borrar de la lista blanca", e)
+                    toast(R.string.whitelist_save_failed)
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** El consentimiento explícito, antes de capturar nada (principio 6). */
+    private fun askEnrollmentConsent() {
+        val nameField = EditText(this).apply { hint = getString(R.string.whitelist_name_hint) }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.whitelist_add)
+            .setMessage(R.string.whitelist_consent_text)
+            .setView(nameField)
+            .setPositiveButton(R.string.whitelist_accept) { _, _ ->
+                val name = nameField.text.toString().trim()
+                if (name.isEmpty()) return@setPositiveButton toast(R.string.whitelist_name_missing)
+                pipeline?.enrollment = Enrollment(name, System.nanoTime() / 1_000_000)
+                binding.enrollStatus.text = getString(R.string.enroll_look, 0, Config.ENROLL_SAMPLES)
+                binding.enrollStatus.isVisible = true
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun cancelEnrollment() {
+        pipeline?.enrollment = null
+        binding.enrollStatus.isVisible = false
+    }
+
+    /** Cada paso del alta (lo envía el Pipeline). Al terminar, se guardan las firmas; nada antes. */
+    private fun showEnrollment(e: Enrollment, status: Enrollment.Status) {
+        val p = pipeline ?: return
+        if (p.enrollment !== e) return   // cancelada
+        when (status) {
+            is Enrollment.Status.Waiting -> binding.enrollStatus.text = getString(
+                when (status.reason) {
+                    Enrollment.Reason.NO_FACE -> R.string.enroll_no_face
+                    Enrollment.Reason.SEVERAL_FACES -> R.string.enroll_several_faces
+                    Enrollment.Reason.NOT_FRONTAL -> R.string.enroll_not_frontal
+                    Enrollment.Reason.TOO_FAR -> R.string.enroll_too_far
+                },
+            )
+            is Enrollment.Status.Capturing ->
+                binding.enrollStatus.text = getString(R.string.enroll_look, status.samples, Config.ENROLL_SAMPLES)
+            is Enrollment.Status.Done -> {
+                p.enrollment = null
+                binding.enrollStatus.isVisible = false
+                try {
+                    p.whitelist?.add(e.name, status.embeddings, System.currentTimeMillis())
+                    Toast.makeText(this, getString(R.string.enroll_done, e.name), Toast.LENGTH_SHORT).show()
+                } catch (ex: Exception) {
+                    Log.e(TAG, "No se pudo guardar el alta", ex)
+                    toast(R.string.whitelist_save_failed)
+                }
+            }
+            Enrollment.Status.TimedOut -> {
+                p.enrollment = null
+                binding.enrollStatus.isVisible = false
+                toast(R.string.enroll_timeout)
+            }
+        }
+    }
+
     private fun showStatus(text: String) {
         binding.status.text = text
         binding.status.isVisible = true
@@ -390,5 +528,6 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "Outis"
+        const val WHITELIST_FILE = "whitelist.bin"
     }
 }

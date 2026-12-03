@@ -49,6 +49,25 @@ Cosas vistas al probar en el POCO que conviene mejorar más adelante. No bloquea
 		- o, al abrir un track nuevo, absorber el track perdido más cercano que se solape con él.
 	- **Cuidado (principios 1 y 2):** con dos personas muy juntas, asociar de más puede quitar antes de tiempo, hasta 5 fotogramas, la máscara de una cara que YuNet no ve. Hay que decidir la regla antes de implementarla y cubrirla con tests de dos caras que se cruzan, como el que ya existe en `TrackerTest`.
 - [ ] **Volver a probar el tracker v3 (movimiento de cámara)** en escenas donde domine el fondo, por ejemplo grabando una calle mientras se anda. Puede mejorar al v1; con la cara cerca no se pudo valorar (4d). Sigue apagado por defecto hasta entonces.
+- [ ] **Detectar solo en las regiones nuevas o con movimiento** (hablado el 2026-12-03). Complementa "detector cada N + flujo": en vez de esperar al siguiente fotograma clave, se detecta en el momento, pero solo donde puede haber algo nuevo.
+	- Las regiones salen de tres sitios:
+		1. **Lo que entra en plano:** la parte del fotograma que el anterior, movido con el movimiento de la cámara (homografía v3 o giroscopio), no cubre. Una franja en el borde hacia el que se gira.
+		2. **Lo que se mueve por su cuenta:** la diferencia con el fotograma anterior *compensado* (|I_t − warp(I_t−1, H)|), y luego suavizado, Otsu, apertura y cierre, y componentes conexas. Sin compensar la cámara no sirve, porque con el móvil en la mano cambia toda la imagen.
+		3. **Las caras cuyo flujo ha fallado.**
+	- Se detecta solo en esas regiones (YuNet y la CNN de matrículas aceptan cualquier tamaño), más una detección completa cada N fotogramas como red de seguridad. Sin ella, una cara que aparece sin moverse (se gira hacia la cámara) no se detectaría.
+	- **Dónde falla:**
+		- el paralaje de los objetos cercanos deja residuo aunque no se muevan;
+		- los cambios de exposición cambian toda la imagen (hay que normalizar el brillo o hacer una pasada completa);
+		- si las regiones cubren media imagen (calle llena, móvil temblando), no ahorra nada y conviene la detección completa.
+	- **Ventaja:** permite subir N sin que lo nuevo tarde en taparse.
+	- Buen miniproyecto en `lab/` primero (junta los temas 2–6: Otsu, morfología y componentes, ya implementados para las candidatas a matrícula, y la homografía de `orb_homography.py`). Medir cuánto ahorra en vídeos reales antes de llevarlo a la app.
+- [ ] **Optimización final de rendimiento** (hablado el 2026-12-03; **al final**, cuando los modelos sean los definitivos, porque si no habría que repetirla en cada reentrenamiento). Pensando también en unas gafas inteligentes, por orden de impacto:
+	1. **El acelerador del chip:** en Android, OpenCV DNN corre en la CPU. Pasar YuNet y la CNN de matrículas a TFLite/LiteRT sobre la GPU o el NPU del Snapdragon (Hexagon; en gafas, por ejemplo, Snapdragon AR1) suele ir varias veces más rápido y deja la CPU libre. En `lab/`, el mismo modelo con el intérprete de Python, para comparar.
+	2. **Cuantizar a int8:** opencv_zoo ya da YuNet en int8. Nuestra CNN se puede cuantizar al exportarla. Hay que medir: en algunas CPUs ARM, int8 con OpenCV no es más rápido.
+	3. **Menos redes:** una sola red para caras, vehículos y matrículas, en vez de YuNet + la CNN, cada una con su pasada.
+	4. **Movimiento de la cámara con la IMU** (giroscopio) en vez de ORB + RANSAC: casi gratis, y en unas gafas es el movimiento de la cabeza.
+	5. **Menos píxeles:** detección a menos resolución, mosaicos por turnos (ver la opción (b) del H2) o solo en las regiones nuevas (la idea de arriba).
+	6. **Hilos:** el detector de caras en un hilo aparte, como las matrículas. Y vigilar que OpenCV no reparta el trabajo entre los núcleos lentos (big.LITTLE).
 
 ---
 
@@ -588,18 +607,45 @@ Decidido con el usuario (N = 3): en el POCO, YuNet a 640 px tardaba ~60 ms de lo
 	- máscaras "fantasma" al tapar la cara con la mano.
 - [ ] (Si hay tirones) El detector de caras en un hilo aparte, como las matrículas, trayendo sus detecciones al presente con el flujo.
 
-## Hito 6 — (Opcional) Gesto de consentimiento ⛔ D4
+## Hito 6 — (Opcional) Gesto de consentimiento (rama `consentimiento`, 2026-12-03)
 
-- [ ] MediaPipe Gesture Recognizer (`Open_Palm`).
-- [ ] Palma ≥ 3 s cerca de la cara (a su lado o por encima), y cara de frente según los puntos de YuNet.
-- [ ] Si hay ambigüedad (dos caras cerca de la palma), no hay consentimiento.
-- [ ] El consentimiento va ligado al track. Mensaje "consentimiento registrado".
+Decidido con el usuario (D4): se hacen el H6 y el H7, en la misma rama. Alcance: alta en la lista blanca (solo firmas, en el almacenamiento interno, con borrado) y gesto ligado al track, sin guardar nada.
 
-## Hito 7 — (Opcional) Lista blanca con SFace ⛔ D4
+- [x] MediaPipe Gesture Recognizer (`Open_Palm`): `tasks-vision` 1.3.0 y `gesture_recognizer.task` (8,4 MB, fuera de git). Obliga a subir minSdk de 26 a 28. `consent/PalmFinder.kt`.
+- [x] Palma ≥ 3 s junto a la cara (a su lado o por encima), y cara de frente según los puntos de YuNet. `ConsentGeometry` + `FaceConsent`.
+- [x] Si hay ambigüedad (dos caras cerca de la palma), no hay consentimiento.
+- [x] El consentimiento va ligado al track: se pierde si el track deja de estar confirmado o toca a otro. En "Depuración", "destapada (gesto)" y el progreso de la palma.
+- [x] *Tests:* `ConsentGeometryTest` (4) y `FaceConsentTest` (11): 3 s, la palma que desaparece, de perfil, palma ambigua, sin confirmar, tocando a otra cara…
+- [ ] [and] **Probar en el POCO:** gesto con una y con dos personas, de perfil, al cruzarse, con la mano tapando la cara; coste (etapa "cons").
 
-- [ ] `FaceRecognizerSF` con `alignCrop`, usando los puntos de YuNet.
-- [ ] Pantalla de alta con consentimiento explícito, almacenamiento interno y opción de borrar a una persona.
-- [ ] Umbral para un FAR muy bajo, histéresis 4/6, y vuelta a `ANON` si se solapa con otro track.
+## Hito 7 — (Opcional) Lista blanca con SFace (rama `consentimiento`, 2026-12-03)
+
+- [x] `FaceRecognizerSF` con `alignCrop`, usando los puntos de YuNet: `consent/SFaceEmbedder.kt`. SFace de opencv_zoo (fp32, 38,7 MB, fuera de git; sha256 `0ba9fbfa…4e79`).
+- [x] Alta con consentimiento explícito (texto y nombre), 5 firmas de una sola cara de frente (`Enrollment`), almacenamiento interno atómico (`WhitelistStore`), sin fotos y sin copias de seguridad, y opción de borrar a una persona.
+- [x] Histéresis 4/6, y vuelta a `ANON` en cuanto un reconocimiento falla, si se borra a la persona, si el track deja de estar confirmado o si toca a otro track.
+- [x] *Tests:* `WhitelistTest` (6), `EnrollmentTest` (5) y el `cover` con caras destapadas en `TrackerTest`. 104 en total.
+- [ ] **Umbral (0,5) sin calibrar.** Para un FAR muy bajo hace falta un conjunto con identidades (por ejemplo, LFW, descarga). Hasta entonces, más estricto que el de opencv_zoo (0,363).
+- [ ] [and] **Probar en el POCO:**
+	- alta (una persona, y otra entrando en plano a mitad);
+	- reconocimiento de frente, de lado y con poca luz;
+	- que no destape a otra persona;
+	- borrado;
+	- coste de SFace en los fotogramas clave.
+- [x] Primera prueba en el POCO (2026-12-03): funciona ("qué locurote"). Pero:
+	- desaparecía el botón de "Depuración": no cabían 4 botones en la barra. Corregido, con anchos iguales;
+	- se laguea bastante más;
+	- a poca distancia ya no reconoce a quien está en la lista blanca;
+	- al girar la cara o taparla, unos fotogramas de máscara: es lo esperado (fail-closed) y no molesta.
+- [x] **SFace y MediaPipe en un hilo aparte (`ConsentWorker`), y MediaPipe en la GPU** (con la CPU de reserva), decidido con el usuario. El hilo de análisis solo hace lo barato.
+- [x] **Umbral calibrado con LFW: 0,5 → 0,45** (decidido con el usuario; LFW descargado con scikit-learn en `data/lfw/`, 213 MB, fuera de git).
+	- `lab/eval/sface_calibration.py`: 7701 fotos, la distancia simulada reduciendo las fotos (cara de 32 a 80 px) y volviendo a detectar con YuNet.
+	- Datos: 3000 parejas de la misma persona y ~303 000 de distintas.
+	- Con 0,45: FAR 0,002 % (1 de cada 50 000) y TAR 92–96 % en el caso de la app (alta de cerca, reconocimiento a W px).
+	- Con 0,5 se perdía el 9–15 % de las buenas, y por eso costaba destaparse con 4 de 6. El 0,363 de opencv_zoo es un FAR del 0,1 %. Tabla en `ARCHITECTURE.md` §3.8.
+	- En LFW, el tamaño apenas influye.
+- [x] **SFace sobre el fotograma entero**, no sobre la imagen de detección: con la detección a 320 o 480 px, la cara tenía menos píxeles. `Detection.scaled` (con test).
+- [ ] [and] **Volver a probar en el POCO:** reconocimiento a 1–2 m (también con la detección a 480 y 320), fps, "consentimiento: hilo … ms · manos: GPU/CPU"; y, sobre todo, que no destape a otras personas.
+- [ ] (Si pesa) SFace en int8 (~10 MB; 99,32 % frente a 99,40 % en opencv_zoo).
 
 ## Hito 8 — (Opcional) Medición de fugas
 

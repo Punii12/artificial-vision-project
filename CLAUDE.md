@@ -143,16 +143,20 @@ Todo ocurre en el mismo sistema de coordenadas: se rota **antes** de detectar. E
 	- El recall de las candidatas se mide por separado: si la matrícula no sale como candidata, el SVM no puede arreglarlo.
 - Las matrículas nunca pasan a `VISIBLE`.
 
-### 5.4 Gesto y lista blanca (opcionales, más adelante)
+### 5.4 Gesto y lista blanca (rama `consentimiento`, 2026-12-03; detalle en `docs/ARCHITECTURE.md` §3.8)
 - Cada track de cara tiene un estado: `ANON` o `VISIBLE`. Todo track nuevo empieza en `ANON`.
-- Si un track en `VISIBLE` se solapa con otro track o con una detección, vuelve a `ANON` hasta que se le reconozca de nuevo. Así se evita destapar a otra persona si el tracker salta de cara.
+- Vuelve a `ANON`, perdiendo el consentimiento (hay que volver a darlo o a ser reconocido):
+	- si su caja toca la de otro track: así se evita destapar a otra persona si el tracker salta de cara;
+	- si deja de estar **confirmado**: no lo vio el detector en el último fotograma clave, o va a velocidad constante porque el flujo lo ha perdido.
 - **Gesto:**
-	- Palma abierta durante ≥ 3 s **y** cara mirando a la cámara en el mismo track. Si la palma está cerca de dos caras, no hay consentimiento.
-	- El consentimiento va ligado al track. Opcionalmente se guarda en una galería de sesión, solo en memoria.
+	- Palma abierta (MediaPipe) junto a la cara (a su lado o por encima) durante ≥ 3 s **y** cara de frente según los puntos de YuNet, en el mismo track. Si la palma está cerca de dos caras, no hay consentimiento.
+	- El consentimiento va ligado al track. No se guarda nada; decidido con el usuario: sin galería de sesión.
 - **Lista blanca:**
-	- Alta desde la app, con consentimiento explícito y opción de borrar a la persona.
-	- SFace sobre el recorte alineado; umbral para un FAR muy bajo.
-	- Histéresis: se pasa a `VISIBLE` con ≥ 4 de los últimos 6 reconocimientos positivos, y se vuelve a `ANON` en cuanto uno falla.
+	- Alta desde la app, con consentimiento explícito (texto y nombre) y opción de borrar a la persona.
+	- Se guardan solo 5 firmas de SFace (128 números cada una; nunca una foto), en el almacenamiento interno, sin copias de seguridad.
+	- SFace sobre el recorte alineado con los puntos de YuNet, en el fotograma entero (no en la imagen de detección reducida).
+	- Umbral de coseno **0,45, calibrado con LFW** (`lab/eval/sface_calibration.py`): pasa el 0,002 % de las parejas de personas distintas (1 de cada 50 000) y el 92–96 % de las de la misma, con la cara de 32 a 80 px. El 0,363 de opencv_zoo deja pasar el 0,1 %.
+	- Histéresis: se pasa a `VISIBLE` con ≥ 4 de los últimos 6 reconocimientos de la misma persona (y el último también), y se vuelve a `ANON` en cuanto uno falla.
 
 ---
 
@@ -197,8 +201,8 @@ El detalle está en `docs/TASKS.md`.
 3. Grabación del resultado.
 4. Miniproyectos clásicos de caras: Viola-Jones, HOG+SVM propio (modo clásico), NCC (tracker v2) y homografía (tracker v3).
 5. Matrículas.
-6. (Opcional) Gesto con MediaPipe.
-7. (Opcional) Lista blanca con SFace.
+6. (Opcional) Gesto con MediaPipe (rama `consentimiento`).
+7. (Opcional) Lista blanca con SFace (rama `consentimiento`).
 8. (Opcional) Medición de fugas.
 
 ---

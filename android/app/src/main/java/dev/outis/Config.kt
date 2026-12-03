@@ -304,6 +304,67 @@ object Config {
      */
     const val NCC_MIN_TEMPLATE_STD = 5.0
 
+    // --- Consentimiento: gesto (H6) y lista blanca (H7) (rama consentimiento; CLAUDE.md §5.4, ARCHITECTURE §3.8) ---
+    // Una cara solo se destapa con una confirmación positiva: la palma abierta junto a ella durante 3 s, o ser
+    // reconocida como alguien dado de alta en la lista blanca. Ante cualquier duda, vuelve a taparse.
+
+    /** Encendido por defecto si están los modelos; se apaga desde "Depuración" (entonces se tapa todo). */
+    const val CONSENT_ENABLED = true
+
+    /** SFace de opencv_zoo (Apache 2.0, fuera de git): la firma de una cara, 128 números. */
+    const val SFACE_ASSET = "models/sface.onnx"
+
+    /** Gesture Recognizer de MediaPipe (Apache 2.0, fuera de git): manos y gestos (palma abierta). */
+    const val GESTURE_ASSET = "models/gesture_recognizer.task"
+
+    /**
+     * Similitud (coseno) mínima con alguien de la lista blanca. Calibrada con LFW (lab/eval/sface_calibration.py),
+     * con la cara de 32 a 80 px: con 0,45, el 0,002 % de las parejas de personas distintas pasa (1 de cada 50 000)
+     * y el 92–96 % de las de la misma persona. El 0,363 de opencv_zoo deja pasar el 0,1 % (1 de cada 1000), y el
+     * 0,5 que había perdía el 9–15 % de las buenas. El error grave es destapar a un desconocido (principio 7).
+     */
+    const val SFACE_COSINE_THRESHOLD = 0.45f
+
+    /** Histéresis (CLAUDE.md §5.4): VISIBLE con ≥ 4 de los últimos 6 reconocimientos de la misma persona… */
+    const val WHITELIST_HISTORY = 6
+    const val WHITELIST_NEEDED = 4
+
+    /** Caras que se reconocen como mucho en cada fotograma clave (SFace cuesta por cara). */
+    const val RECOGNIZE_PER_KEYFRAME = 2
+
+    /** Gesto: la palma abierta, junto a la cara (a su lado o por encima), durante 3 s seguidos… */
+    const val PALM_HOLD_MS = 3000L
+
+    /** …sin dejar de verse más de esto (la mano se busca cada pocos fotogramas y a veces falla uno). */
+    const val PALM_GAP_MS = 600L
+
+    /** "Junto a la cara": hasta 1,5 anchos a cada lado, 1,5 altos por encima y medio alto por debajo. */
+    const val PALM_ZONE_SIDE = 1.5f
+    const val PALM_ZONE_ABOVE = 1.5f
+    const val PALM_ZONE_BELOW = 0.5f
+
+    /** Puntuación mínima del gesto "Open_Palm" de MediaPipe. */
+    const val PALM_MIN_SCORE = 0.6f
+
+    /** Las manos se buscan 1 de cada 3 fotogramas (no en los de YuNet, para repartir el coste) y a este lado largo. */
+    const val GESTURE_EVERY = 3
+    const val GESTURE_LONG_SIDE = 320
+
+    /** "De frente", según los puntos de YuNet: ojos casi horizontales y la nariz casi entre ellos. */
+    const val FRONTAL_MAX_ROLL_DEG = 20f
+    const val FRONTAL_MAX_NOSE_OFFSET = 0.25f
+
+    /** Alta en la lista blanca: 5 firmas de la cara, de frente, con al menos 300 ms entre ellas… */
+    const val ENROLL_SAMPLES = 5
+    const val ENROLL_SPACING_MS = 300L
+
+    /** …de una cara de al menos 80 px de ancho, y parecidas entre sí (si no, pueden ser dos personas)… */
+    const val ENROLL_MIN_FACE_PX = 80f
+    const val ENROLL_MIN_SELF_SIMILARITY = 0.5f
+
+    /** …en 20 s como mucho. */
+    const val ENROLL_TIMEOUT_MS = 20_000L
+
     // --- Anonimización ---
 
     /**

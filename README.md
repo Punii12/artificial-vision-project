@@ -32,7 +32,7 @@ models/    modelos entrenados por nosotros (fuera de git)
 
 - **Android Studio reciente** (el proyecto usa AGP 9.5 y Gradle 9.9, que necesitan JDK 17 o superior; Android Studio ya trae uno).
 - **Android SDK 37.**
-- **Un móvil arm64 con Android 8.0 o superior** (minSdk 26). Se prueba en un POCO X5 Pro 5G.
+- **Un móvil arm64 con Android 9 o superior** (minSdk 28, por MediaPipe). Se prueba en un POCO X5 Pro 5G.
 
 ### Ejecutar desde Android Studio
 
@@ -192,3 +192,16 @@ Con eso:
 La red de la app (v3) se entrenó en dos pasos: primero solo matrículas (`--no-vehicles`, 40 épocas: la v2), y luego con vehículos partiendo de ella (`--epochs 30 --init models\plate_cnn_v2.pt`).
 
 Después, copia `models\plate_cnn.onnx` a `android\app\src\main\assets\models\` (fuera de git) y recompila. Sin ese fichero, la app funciona igual pero solo tapa caras, y lo avisa al abrirse.
+
+### Modelos del consentimiento: gesto y lista blanca
+
+Una cara solo se destapa con consentimiento: con la palma abierta junto a la cara durante 3 s, o si la reconoce en la lista blanca, a la que cada persona se da de alta desde la app (botón "Lista blanca"). Hacen falta dos modelos que no van en git. Se copian a `android\app\src\main\assets\models\`:
+
+| Fichero | De dónde | Licencia | sha256 |
+|---|---|---|---|
+| `sface.onnx` | [`face_recognition_sface_2021dec.onnx`](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) de opencv_zoo (Git LFS, 38,7 MB) | Apache 2.0 | `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79` |
+| `gesture_recognizer.task` | [MediaPipe Gesture Recognizer](https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task) (8,4 MB) | Apache 2.0 | `97952348cf6a6a4915c2ea1496b4b37ebabc50cbbf80571435643c455f2b0482` |
+
+Sin `sface.onnx` no hay lista blanca, y sin `gesture_recognizer.task` no hay gesto. La app lo avisa al abrirse y, en lo que falte, tapa todo como siempre.
+
+La lista blanca guarda solo firmas numéricas de la cara (nunca fotos), en el almacenamiento interno de la app, y no sale del móvil en las copias de seguridad.

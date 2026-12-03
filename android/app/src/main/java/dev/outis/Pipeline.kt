@@ -1,6 +1,16 @@
 package dev.outis
 
 import dev.outis.anonymize.Pixelator
+import dev.outis.consent.Consent
+import dev.outis.consent.ConsentGeometry
+import dev.outis.consent.ConsentWorker
+import dev.outis.consent.Enrollment
+import dev.outis.consent.FaceConsent
+import dev.outis.consent.FaceView
+import dev.outis.consent.Palm
+import dev.outis.consent.WhitelistStore
+import dev.outis.detect.Detection
+import dev.outis.detect.scaled
 import dev.outis.detect.FaceDetector
 import dev.outis.detect.PlateWorker
 import dev.outis.detect.Vehicle
@@ -28,8 +38,15 @@ import java.io.Closeable
  *
  * `plateWorker`: la búsqueda de matrículas en su hilo, o null si el modelo de la CNN no está en assets/models/
  * (entonces solo caras). Cerrar el Pipeline la detiene.
+ * `consentWorker` (SFace y MediaPipe, en su hilo) y `whitelist`: el consentimiento (H6, H7). Sin SFace no se
+ * reconoce a nadie ni se puede dar de alta; sin MediaPipe no hay gesto. Sin ninguno, se tapa todo.
  */
-class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : Closeable {
+class Pipeline(
+    detector: FaceDetector,
+    private val plateWorker: PlateWorker?,
+    private val consentWorker: ConsentWorker? = null,
+    val whitelist: WhitelistStore? = null,
+) : Closeable {
 
     /** YuNet o el modo clásico (HaarFaceDetector). */
     @Volatile
@@ -48,6 +65,46 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
      */
     @Volatile
     var useFaceFlow: Boolean = Config.FACE_USE_FLOW
+
+    /**
+     * Consentimiento (CLAUDE.md §5.4): una cara solo se destapa con el gesto o si se la reconoce en la lista
+     * blanca. Se apaga desde "Depuración" (entonces se tapa todo).
+     */
+    @Volatile
+    var useConsent: Boolean = Config.CONSENT_ENABLED && consentWorker != null &&
+        (consentWorker.canRecognize || consentWorker.canGesture)
+
+    /** Estados ANON/VISIBLE de las caras. */
+    val consent = FaceConsent()
+
+    /** Con SFace se puede reconocer y dar de alta; sin él, no hay lista blanca. */
+    val canRecognize: Boolean get() = consentWorker?.canRecognize == true
+
+    /** Dónde corre MediaPipe ("GPU"/"CPU"), para el overlay. */
+    val palmsOn: String? get() = consentWorker?.palmsOn
+
+    /** Fotograma en que se pidió la última búsqueda de manos. */
+    private var lastPalmJob = Long.MIN_VALUE / 2
+
+    /** Ancho (px del fotograma) de la cara del alta cuya firma se ha pedido al hilo. */
+    private var pendingEnrollWidth = 0f
+
+    /** El fotograma reducido para MediaPipe. */
+    private val gestureSmall = Mat()
+
+    /** El fotograma entero en BGR, para SFace, si la detección va a menos resolución. */
+    private val fullBgr = Mat()
+
+    /** Alta en curso en la lista blanca (la crea la interfaz, con el consentimiento ya dado), o null. */
+    @Volatile
+    var enrollment: Enrollment? = null
+
+    /** Se llama (en el hilo de análisis) con cada paso del alta. */
+    @Volatile
+    var onEnrollment: ((Enrollment, Enrollment.Status) -> Unit)? = null
+
+    /** Fotograma clave en que se reconoció por última vez cada track: se reconocen por turnos. */
+    private val lastRecognized = HashMap<Int, Long>()
 
     /** Tracker v2: relocalización por NCC de las caras que YuNet pierde. Apagado por defecto (v1); se enciende desde "Depuración". */
     @Volatile
@@ -177,6 +234,19 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
         }
         t = stats.mark(Stage.TRACK, t)
 
+        // 3d. Consentimiento (H6, H7): qué caras se destapan. Antes de pixelar: SFace y MediaPipe necesitan la cara
+        //     y la mano sin tapar. Ni las firmas ni las imágenes salen de aquí (salvo un alta terminada).
+        val cw = consentWorker
+        val visible = if (cw != null && (useConsent || enrollment != null)) {
+            consentStep(cw, rgba, keyframe, detections, sx, sy, flowOn, stats)
+        } else {
+            consent.clear()
+            lastRecognized.clear()
+            emptySet()
+        }
+        val faceCover = if (visible.isEmpty()) cover else tracker.cover(visible)
+        t = stats.mark(Stage.CONSENT, t)
+
         // 3c. Matrículas: el flujo óptico mueve las máscaras en cada fotograma, y las búsquedas (en otro hilo)
         //     las crean y las corrigen. Va antes de pixelar las caras: la búsqueda recibe el fotograma sin tocar.
         val plateCover = if (platesOn && worker != null) trackPlates(worker, rgba, flowReady, stats) else {
@@ -192,7 +262,7 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
 
         // 4. Se tapa lo que dicen los trackers: las detecciones de este fotograma ∪ los tracks perdidos
         //    que siguen vivos, con el margen ya aplicado (ARCHITECTURE §2).
-        for (box in cover + plateCover) {
+        for (box in faceCover + plateCover) {
             val rect = box.toPixelRect(frameW, frameH)
             if (rect != null) pixelator.pixelate(rgba, rect)
         }
@@ -201,12 +271,119 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
         stats.faces = lastDetectedFaces
         stats.faceFlow = flowOn
         stats.keyframe = keyframe
+        stats.visibleFaces = visible.size
+        stats.palmsOn = palmsOn
         stats.tracks = tracker.tracks.size
         stats.lostTracks = tracker.tracks.count { it.isLost }
         stats.nccTracks = tracker.tracks.count { it.isRelocalized }
         stats.motionInliers = if (useCameraMotion) cameraMotion.lastInliers else -1
         stats.plates = if (platesOn) plateTracker.tracks.size else -1
         stats.detectSize = det
+    }
+
+    /**
+     * Un fotograma de consentimiento (ARCHITECTURE §3.8). El trabajo pesado (SFace, MediaPipe) va en ConsentWorker;
+     * aquí solo se recoge lo que haya terminado, se le da trabajo nuevo si está libre y se decide quién se destapa.
+     * `detections` son las de este fotograma (vacías si no es clave), en coordenadas de `bgr`; `sx` y `sy`, su
+     * escala al fotograma. SFace trabaja sobre el fotograma entero, no sobre la imagen de detección: a 320 o 480 px
+     * de detección, la cara tendría menos píxeles. El alta funciona aunque `useConsent` esté apagado. Devuelve los
+     * tracks que se destapan.
+     */
+    private fun consentStep(
+        worker: ConsentWorker,
+        rgba: Mat,
+        keyframe: Boolean,
+        detections: List<Detection>,
+        sx: Float,
+        sy: Float,
+        flowOn: Boolean,
+        stats: FrameStats,
+    ): Set<Int> {
+        val now = System.nanoTime() / 1_000_000
+        val consentOn = useConsent
+        val ids = tracker.detectionTrackIds
+        val list = whitelist?.current
+        val alive = tracker.tracks.mapTo(HashSet()) { it.id }
+        lastRecognized.keys.retainAll(alive)   // solo tracks vivos: no crece
+
+        // 1. Lo que haya terminado el hilo: firmas (se comparan aquí con la lista blanca actual, así un borrado
+        //    cuenta enseguida), palmas y la firma del alta.
+        val recognized = HashMap<Int, Int?>()
+        var palms: List<Palm>? = null
+        val e = enrollment?.takeIf { !it.finished }
+        worker.poll()?.let { res ->
+            stats.consentMs = res.ms
+            if (list != null) for ((id, emb) in res.embeddings) if (id in alive) recognized[id] = list.best(emb)?.personId
+            palms = res.palms
+            val emb = res.enrollEmbedding
+            if (e != null && emb != null) onEnrollment?.invoke(e, e.offer(now, 1, pendingEnrollWidth, true, emb))
+        }
+
+        // 2. Alta en curso, en los fotogramas clave: con UNA cara, de frente y cerca, se pide su firma al hilo;
+        //    si no, se dice por qué se espera.
+        var enrollDetection: Detection? = null
+        if (keyframe && e != null && !e.finished) {
+            val single = detections.singleOrNull()
+            val width = (single?.box?.w ?: 0f) * sx
+            val frontal = ConsentGeometry.isFrontal(single?.landmarks)
+            if (single != null && frontal && width >= Config.ENROLL_MIN_FACE_PX && worker.canRecognize) {
+                enrollDetection = single
+                pendingEnrollWidth = width
+            } else {
+                onEnrollment?.invoke(e, e.offer(now, detections.size, width, frontal, null))
+            }
+        }
+
+        // 3. Trabajo nuevo, si el hilo está libre:
+        //    - lista blanca, en los fotogramas clave: hasta RECOGNIZE_PER_KEYFRAME caras, por turnos (primero las
+        //      destapadas por la lista blanca, que hay que confirmar; luego las que hace más que no se miran);
+        //    - manos, como mucho cada GESTURE_EVERY fotogramas y solo si hay caras.
+        if (worker.isIdle) {
+            val faces = if (consentOn && keyframe && list != null && !list.isEmpty && worker.canRecognize) {
+                detections.indices.filter { detections[it].landmarks != null }
+                    .sortedWith(compareBy({ if (consent.consent(ids[it]) is Consent.Whitelisted) 0 else 1 },
+                        { lastRecognized[ids[it]] ?: Long.MIN_VALUE }))
+                    .take(Config.RECOGNIZE_PER_KEYFRAME)
+                    .map { ConsentWorker.Face(ids[it], detections[it].scaled(sx, sy)) }
+            } else {
+                emptyList()
+            }
+            val wantPalms = consentOn && worker.canGesture && tracker.tracks.isNotEmpty() &&
+                frameIndex - lastPalmJob >= Config.GESTURE_EVERY
+            if (wantPalms) {
+                val s = Geometry.detectionSize(rgba.cols(), rgba.rows(), Config.GESTURE_LONG_SIDE)
+                Imgproc.resize(rgba, gestureSmall, Size(s.width.toDouble(), s.height.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+            }
+            // SFace, sobre el fotograma entero en BGR (si la detección va a 640, ya es `bgr`).
+            val frameBgr = when {
+                faces.isEmpty() && enrollDetection == null -> null
+                bgr.cols() == rgba.cols() && bgr.rows() == rgba.rows() -> bgr
+                else -> fullBgr.also { Imgproc.cvtColor(rgba, it, Imgproc.COLOR_RGBA2BGR) }
+            }
+            val taken = worker.offer(
+                frameIndex, frameBgr, faces, enrollDetection?.scaled(sx, sy),
+                if (wantPalms) gestureSmall else null, rgba.cols(), rgba.rows(),
+            )
+            if (taken) {
+                if (wantPalms) lastPalmJob = frameIndex
+                for (f in faces) lastRecognized[f.trackId] = frameIndex
+            }
+        }
+
+        if (!consentOn) {
+            consent.clear()
+            return emptySet()
+        }
+
+        // 4. Quién se destapa.
+        val frontal = HashMap<Int, Boolean>()
+        for ((d, det) in detections.withIndex()) if (det.landmarks != null) frontal[ids[d]] = ConsentGeometry.isFrontal(det.landmarks)
+        val faces = tracker.tracks.map { tr ->
+            // Confirmado: detectado en el último fotograma clave y seguido sin perderse desde entonces.
+            val confirmed = tr.sinceMeasured == 0 && if (flowOn) tr.misses < Config.FACE_DETECT_EVERY else tr.misses == 0
+            FaceView(tr.id, tr.box, confirmed, frontal[tr.id])
+        }
+        return consent.update(now, faces, palms, recognized) { list?.contains(it) == true }
     }
 
     /** Un fotograma de matrículas (ARCHITECTURE §3.7), con `gray` ya calculado. Devuelve lo que hay que tapar. */
@@ -249,5 +426,6 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
 
     override fun close() {
         plateWorker?.close()
+        consentWorker?.close()
     }
 }

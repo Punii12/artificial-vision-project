@@ -253,4 +253,17 @@ class TrackerTest {
         assertEquals(expected.x, asked!!.x, 1f)
         assertEquals(expected.y, asked!!.y, 1e-3f)
     }
+
+    @Test
+    fun `una cara con consentimiento no se tapa, las demas si`() {
+        val tr = tracker()
+        val other = Box(400f, 100f, 60f, 60f)
+        tr.update(listOf(face, other))
+        val id = tr.idOf(face)
+        assertEquals(listOf(other.expanded(margin)), tr.cover(setOf(id)))
+        // Sin detección en este fotograma (perdida): con consentimiento, tampoco; sin él, sí.
+        tr.update(listOf(other))
+        assertEquals(listOf(other.expanded(margin)), tr.cover(setOf(id)))
+        assertEquals(2, tr.cover(emptySet()).size)
+    }
 }

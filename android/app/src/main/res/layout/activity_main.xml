@@ -41,6 +41,20 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
+    <!-- Progreso del alta en la lista blanca. Tocarlo la cancela. Es una vista: no acaba en el vídeo. -->
+    <TextView
+        android:id="@+id/enrollStatus"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="96dp"
+        android:background="#CC2196F3"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="4dp"
+        android:textColor="@android:color/white"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/status"
         android:layout_width="wrap_content"
@@ -57,7 +71,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:layout_marginBottom="72dp"
+        android:layout_marginBottom="88dp"
         android:background="#99000000"
         android:orientation="vertical"
         android:padding="12dp"
@@ -102,6 +116,11 @@
             android:layout_height="wrap_content" />
 
         <Button
+            android:id="@+id/consentMode"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <Button
             android:id="@+id/platesMode"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content" />
@@ -115,24 +134,41 @@
         android:orientation="horizontal"
         android:padding="8dp">
 
+        <!-- Mismo ancho para todos (0dp + peso 1): con 4 botones, con ancho libre el último se salía de la
+             pantalla. Si uno está oculto, los demás se reparten su sitio. -->
         <Button
             android:id="@+id/switchCamera"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:maxLines="2"
             android:text="@string/switch_camera" />
 
         <Button
             android:id="@+id/record"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:maxLines="2"
             android:text="@string/record_start" />
 
         <Button
-            android:id="@+id/debugToggle"
-            android:layout_width="wrap_content"
+            android:id="@+id/whitelistButton"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:maxLines="2"
+            android:text="@string/whitelist_button" />
+
+        <Button
+            android:id="@+id/debugToggle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:maxLines="2"
             android:text="@string/debug" />
     </LinearLayout>
 

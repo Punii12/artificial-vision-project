@@ -13,6 +13,12 @@ MODELS_DIR = REPO_ROOT / "models"    # modelos entrenados por nosotros: fuera de
 ASSETS_DIR = REPO_ROOT / "android" / "app" / "src" / "main" / "assets"
 YUNET_MODEL = ASSETS_DIR / "yunet.onnx"   # el mismo fichero que usa la app
 NANODET_MODEL = REPO_ROOT / "lab" / "models" / "nanodet.onnx"   # vehículos (opencv_zoo, Apache 2.0): el profesor
+SFACE_MODEL = ASSETS_DIR / "models" / "sface.onnx"   # firmas de caras (opencv_zoo); el de la app, fuera de git
+LFW_DIR = DATA_DIR / "lfw" / "lfw_home"     # LFW (scikit-learn), para calibrar SFace (fuera de git)
+# Umbral de SFace de la lista blanca (H7), calibrado con LFW (lab/eval/sface_calibration.py): con 0,45, el
+# 0,002 % de las parejas de personas distintas pasa (1 de cada 50 000) y el 92–96 % de las de la misma, con la
+# cara de 32 a 80 px. El 0,363 de opencv_zoo deja pasar el 0,1 %; el 0,5 anterior perdía el 9–15 % de las buenas.
+SFACE_COSINE_THRESHOLD = 0.45
 CASCADES_DIR = ASSETS_DIR / "cascades"     # cascadas Haar de OpenCV (las mismas que usa la app)
 HAAR_FRONTAL = CASCADES_DIR / "haarcascade_frontalface_default.xml"
 HAAR_PROFILE = CASCADES_DIR / "haarcascade_profileface.xml"

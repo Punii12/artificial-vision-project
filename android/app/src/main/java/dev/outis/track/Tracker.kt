@@ -116,6 +116,13 @@ class Tracker(
     /** Tracks vivos tras el último `update`: los detectados en ese fotograma y los perdidos que aún no se han borrado. */
     val tracks: List<Track> get() = live
 
+    /** Las detecciones del último `update` y, para cada una, el id del track al que ha ido (o que ha abierto). */
+    private var lastDetections: List<Box> = emptyList()
+    private var lastDetectionIds = IntArray(0)
+
+    /** Id del track de cada detección del último `update`, en su orden. */
+    val detectionTrackIds: IntArray get() = lastDetectionIds
+
     /**
      * Avanza un fotograma. `detections`: las cajas detectadas en él, en coordenadas del fotograma.
      * `cameraMotion`: cómo se ha movido la cámara desde el fotograma anterior (v3, ORB + RANSAC).
@@ -142,12 +149,14 @@ class Tracker(
         val predicted = live.map { it.predict(it.sinceMeasured + 1) }
         val match = greedyIouMatch(predicted, detections, iouMin)
         val taken = BooleanArray(detections.size)
+        val ids = IntArray(detections.size)
         for ((i, track) in live.withIndex()) {
             track.age++
             val d = match[i]
             if (d >= 0) {
                 track.detected(detections[d], velocitySmoothing)
                 taken[d] = true
+                ids[d] = track.id
                 continue
             }
             track.misses++
@@ -159,16 +168,28 @@ class Tracker(
         }
         live.removeAll { it.sinceMeasured > maxAge || it.misses > relocalizerMaxAge }
         for ((d, box) in detections.withIndex()) {
-            if (!taken[d]) live += Track(nextId++, box)
+            if (taken[d]) continue
+            val track = Track(nextId++, box)
+            live += track
+            ids[d] = track.id
         }
+        lastDetections = detections
+        lastDetectionIds = ids
+        return cover(emptySet())
+    }
 
-        // Qué se tapa (ARCHITECTURE §2). Las detecciones entran tal cual, estén asociadas o no, así que una
-        // cara nueva se tapa en el mismo fotograma en que aparece. Los tracks detectados en este fotograma ya
-        // están cubiertos por su detección; faltan los perdidos: donde los ha encontrado la NCC o, si no,
-        // en su posición predicha.
-        val cover = ArrayList<Box>(detections.size + live.size)
-        for (d in detections) cover += d.expanded(anonMargin)
-        for (track in live) if (track.isLost) cover += coverBox(track)
+    /**
+     * Qué se tapa en el fotograma del último `update` (ARCHITECTURE §2), con el margen ya aplicado. Las
+     * detecciones entran tal cual, estén asociadas o no, así que una cara nueva se tapa en el mismo fotograma en
+     * que aparece. Los tracks detectados en ese fotograma ya están cubiertos por su detección; faltan los
+     * perdidos: donde los ha encontrado el relocalizador o, si no, en su posición predicha.
+     *
+     * `visible`: tracks con consentimiento (FaceConsent): ni su detección ni su caja se tapan. Todo lo demás, sí.
+     */
+    fun cover(visible: Set<Int>): List<Box> {
+        val cover = ArrayList<Box>(lastDetections.size + live.size)
+        for ((d, box) in lastDetections.withIndex()) if (lastDetectionIds[d] !in visible) cover += box.expanded(anonMargin)
+        for (track in live) if (track.isLost && track.id !in visible) cover += coverBox(track)
         return cover
     }
 

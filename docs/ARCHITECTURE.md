@@ -37,7 +37,7 @@ tapar = (todas las detecciones de este fotograma, estén asociadas a un track o 
 - Toda caja se amplía `ANON_MARGIN` antes de pixelar.
 - Mientras no existan el gesto ni la lista blanca, ningún track llega a `VISIBLE`, de modo que se tapa todo.
 
-### Estados de un track de cara (cuando haya gesto o lista blanca)
+### Estados de un track de cara (gesto y lista blanca, §3.8)
 
 | De | A | Cuándo |
 |---|---|---|
@@ -88,7 +88,7 @@ CameraX ImageAnalysis  (640×480, RGBA_8888 ya rotado por CameraX, STRATEGY_KEEP
 | **OpenCV 4.14 desde Maven Central** | Sin importar el SDK a mano. Se inicializa con `OpenCVLoader.initLocal()`. Se queda en 4.x porque en la 5.x Haar y HOG pasaron a contrib. |
 | **`ComponentActivity`, sin AppCompat ni Material** | No los necesitamos; usamos el tema de la plataforma y una dependencia menos. |
 | **Solo `arm64-v8a`** | El POCO X5 Pro es arm64, y la APK pesa mucho menos. |
-| **minSdk 26, compileSdk/targetSdk 37** | Cubre prácticamente todos los móviles actuales. El POCO X5 Pro salió con Android 12 y se ha actualizado después, así que queda cubierto de sobra. |
+| **minSdk 28, compileSdk/targetSdk 37** | Cubre prácticamente todos los móviles actuales. Era 26; MediaPipe `tasks-vision` 1.3 (el gesto de consentimiento, H6) pide 28 (Android 9). El POCO X5 Pro salió con Android 12 y se ha actualizado después, así que queda cubierto de sobra. |
 | **Interfaz fija en vertical** | Simplifica la interfaz. Ojo: el fotograma no está fijo, sigue la orientación física del móvil (§3.1); si no, en horizontal no se detectan caras. |
 | **Lógica en Kotlin puro** (cajas, IoU, NMS, tracker, estados, escalado) | Se testea con JUnit en el PC, sin móvil y sin OpenCV. OpenCV solo aparece en los bordes (conversión, detectores, pixelado). |
 | **Sin audio** en la grabación v1 | La voz también identifica. Se decidirá más adelante. |
@@ -253,6 +253,72 @@ cada fotograma:  gris (compartido con las matrículas)
 	- con el flujo, el botón de la NCC se desactiva;
 	- las caras seguidas por flujo salen en cian ("#id flujo m/6");
 	- "det" es la media por fotograma, contando los que no son clave.
+
+### 3.8 Consentimiento: gesto (H6) y lista blanca (H7) (rama `consentimiento`, 2026-12-03)
+
+```
+hilo de análisis, cada fotograma, después del tracker de caras (solo lo barato):
+  1. recoge lo que haya terminado ConsentWorker: firmas → la persona más parecida de la lista blanca actual
+     (coseno ≥ umbral); palmas; la firma del alta
+  2. si el hilo está libre, le da trabajo:
+       fotograma clave + lista blanca no vacía → SFace en hasta 2 caras (por turnos; primero las ya destapadas
+       por la lista blanca, que hay que confirmar), y la del alta si hay UNA cara de frente y ≥ 80 px
+       como mucho cada 3 fotogramas y con alguna cara → MediaPipe (en la GPU) sobre el fotograma a 320 px
+  3. FaceConsent.update → tracks VISIBLE → tracker.cover(visibles): ni su detección ni su caja se tapan
+hilo ConsentWorker: SFace (alignCrop + firma) y MediaPipe, sobre copias hechas antes de pixelar
+```
+
+- **Qué es "confirmado"** (para seguir `VISIBLE`): detectado en el último fotograma clave (`misses` < 3 con el flujo, 0 sin él) y seguido sin perderse (`sinceMeasured` = 0). Si no, vuelve a `ANON` y pierde el consentimiento: hay que volver a hacer el gesto o a ser reconocido 4 de 6 veces.
+- **Si toca a otra cara**, también: si dos caras se cruzan, el tracker puede intercambiarlas.
+- **Gesto** (`FaceConsent`, `ConsentGeometry`, `PalmFinder`):
+	- MediaPipe Gesture Recognizer (`gesture_recognizer.task`: detector de manos + clasificador de gestos) sobre el fotograma reducido a 320 px, antes de pixelar.
+	- Cuenta "Open_Palm" con puntuación ≥ 0,6. El centro de la palma es la media de la muñeca y los nudillos.
+	- "Junto a la cara": hasta 1,5 anchos a cada lado, 1,5 altos por encima y medio alto por debajo. Si una palma cae junto a dos caras, no cuenta para ninguna.
+	- "De frente": ojos casi horizontales (≤ 20°) y nariz casi en su mediatriz (≤ 0,25 de la distancia entre ojos), con los puntos de la última detección de YuNet. El modo clásico (Haar) no da puntos, así que con él no hay gesto ni lista blanca.
+	- 3 s seguidos. Si la palma deja de verse más de 600 ms, se empieza de cero.
+- **Lista blanca** (`Whitelist`, `WhitelistStore`, `SFaceEmbedder`, `Enrollment`):
+	- **Alta:**
+		- botón "Lista blanca" → "Dar de alta" → texto de consentimiento y nombre;
+		- después, 5 firmas de la cara, de frente, de ≥ 80 px de ancho, con UNA sola cara en plano y ≥ 300 ms entre ellas, en 20 s como mucho;
+		- si aparece otra cara o las firmas no se parecen entre sí (coseno < 0,5), se descartan las reunidas.
+		- Solo se guarda si termina bien.
+	- **Qué se guarda:** `filesDir/whitelist.bin`, binario: nombre, fecha y firmas (128 floats normalizados). Nunca una foto.
+		- Se escribe atómicamente (temporal + renombrar).
+		- `allowBackup="false"`: no sale del móvil.
+		- Si el fichero está dañado, la lista empieza vacía: no se destapa a nadie.
+	- **Borrar:** tocar a la persona en la lista. Se reescribe el fichero sin sus firmas, y sus tracks vuelven a `ANON` en el fotograma siguiente.
+	- **Reconocer:**
+		- la similitud con una persona es la de su firma más parecida;
+		- SFace trabaja sobre el fotograma entero, con la caja y los puntos de YuNet pasados a su escala. Si la detección va a 320 o 480 px, sobre la imagen de detección la cara tendría la mitad o tres cuartos de los píxeles;
+		- 4 de los últimos 6 reconocimientos de la misma persona, con el último también.
+	- **Umbral 0,45, calibrado con LFW** (`lab/eval/sface_calibration.py`, 2026-12-03).
+		- Datos: 3000 parejas de la misma persona y ~303 000 de personas distintas.
+		- Distancia simulada: cada foto se reduce hasta que la cara mida 32–80 px, y se vuelve a detectar con YuNet.
+		- Caso de la app: alta de cerca, reconocimiento a W px.
+
+		| Umbral | Pasan, de personas distintas (FAR) | Pasan, de la misma (TAR), de 32 a 80 px |
+		|---|---|---|
+		| 0,363 (opencv_zoo) | 0,08–0,09 % (1 de cada ~1100) | 97–99 % |
+		| 0,42 | ~0,01 % (1 de cada 10 000) | 95–97 % |
+		| **0,45** | **0,002 % (1 de cada 50 000)** | **92–96 %** |
+		| 0,5 (el primero, a ojo) | 0 de 300 000 | 85–91 % |
+
+		- Se elige 0,45 y no 0,42 por margen: LFW son fotos buenas de famosos, y en la calle hay familiares, poca luz y desenfoque.
+		- **En LFW, el tamaño de la cara apenas cambia nada**, ni a 32 px. Lo que le costaba al móvil a distancia era sobre todo el umbral y, con la detección reducida, la falta de píxeles.
+	- **Coste:** SFace solo si la lista no está vacía, solo en fotogramas clave y como mucho en 2 caras. MediaPipe, como mucho 1 de cada 3 fotogramas, solo si hay caras.
+- **En un hilo aparte (`ConsentWorker`), y MediaPipe en la GPU.** Al principio iba en el hilo de análisis, y en el POCO "se laguea bastante más": el fotograma clave sumaba YuNet y SFace, y otro de cada tres, MediaPipe. Ahora el hilo de análisis solo recoge resultados, da trabajo si el hilo está libre (como `PlateWorker`) y decide quién se destapa. Una respuesta que tarda solo retrasa que alguien se destape. Si algo falla, se registra y nadie se destapa.
+	- MediaPipe se crea en ese mismo hilo, la primera vez que hace falta: con la GPU si arranca, y si no, con la CPU. El overlay dice cuál ("manos: GPU").
+	- Las firmas se comparan con la lista blanca en el hilo de análisis, al recogerlas: un borrado cuenta en el fotograma siguiente.
+- **Memoria:**
+	- los estados de los tracks y los turnos de reconocimiento se recortan a los tracks vivos en cada fotograma;
+	- el Bitmap de MediaPipe se libera tras cada búsqueda;
+	- los Mats de SFace se reutilizan.
+- **Grabación:** una cara `VISIBLE` sale sin pixelar también en el vídeo. Es lo que se ha consentido.
+- **En "Depuración":**
+	- caras destapadas en blanco, con el motivo ("destapada (gesto)", "destapada: Ana");
+	- el progreso de la palma ("palma 1,6/3 s");
+	- botón "Consentimiento: sí/no" (con "no", se tapa todo);
+	- etapa "cons" y "N destapadas".
 
 ### 3.6 Grabación (decidido en el H3)
 

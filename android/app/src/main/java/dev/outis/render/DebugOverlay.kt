@@ -24,6 +24,9 @@ enum class TrackState {
 
     /** Un vehículo de la última búsqueda (azul), donde estaba en el fotograma buscado. No se tapa. */
     CAR,
+
+    /** Una cara destapada con consentimiento: gesto o lista blanca (blanco). No se tapa. */
+    VISIBLE,
 }
 
 /** Caja en coordenadas del fotograma. */
