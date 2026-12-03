@@ -27,6 +27,9 @@ enum class TrackState {
 
     /** Una cara destapada con consentimiento: gesto o lista blanca (blanco). No se tapa. */
     VISIBLE,
+
+    /** Una mano que ha visto MediaPipe, con su gesto (amarillo). No se tapa. */
+    HAND,
 }
 
 /** Caja en coordenadas del fotograma. */

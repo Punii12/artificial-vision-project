@@ -72,6 +72,27 @@ class FaceConsentTest {
     }
 
     @Test
+    fun `un momento sin confirmar no pierde la palma que se esta sosteniendo`() {
+        holdPalm(0, 1500)
+        consent.update(1600, listOf(view(confirmed = false)), null, emptyMap(), everyone)
+        assertTrue(consent.update(1700, listOf(view(confirmed = false)), listOf(palm), emptyMap(), everyone).isEmpty())
+        assertTrue(holdPalm(1800, 2900).isEmpty())
+        assertEquals(setOf(1), holdPalm(3000, 3000))           // 3 s desde el principio
+    }
+
+    @Test
+    fun `mucho rato sin confirmar, la palma empieza de cero`() {
+        holdPalm(0, 2000)
+        var t = 2100L
+        while (t <= 2800) {                                    // 800 ms sin confirmar > 600
+            consent.update(t, listOf(view(confirmed = false)), listOf(palm), emptyMap(), everyone)
+            t += 100
+        }
+        assertTrue(holdPalm(2900, 5800).isEmpty())
+        assertEquals(setOf(1), holdPalm(5900, 5900))           // 3 s desde que volvió a confirmarse
+    }
+
+    @Test
     fun `si toca a otra cara vuelve a taparse`() {
         holdPalm(0, 3000)
         val other = view(2, Box(250f, 210f, 60f, 60f))

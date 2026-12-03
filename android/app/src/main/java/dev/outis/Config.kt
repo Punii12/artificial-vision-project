@@ -343,12 +343,25 @@ object Config {
     const val PALM_ZONE_ABOVE = 1.5f
     const val PALM_ZONE_BELOW = 0.5f
 
+    /**
+     * …pero no sobre la cara: una palma cuyo centro cae en la caja de una cara, ampliada un 25 % por lado, no
+     * cuenta para nadie. Taparse la cara con la mano es el gesto de "no me grabes". Con la mano tapando media
+     * cara, su centro queda a ≤ 0,75 anchos del centro de la cara; levantada a un lado, a ~1–1,5.
+     */
+    const val PALM_FACE_EXCLUSION = 0.25f
+
     /** Puntuación mínima del gesto "Open_Palm" de MediaPipe. */
     const val PALM_MIN_SCORE = 0.6f
 
-    /** Las manos se buscan 1 de cada 3 fotogramas (no en los de YuNet, para repartir el coste) y a este lado largo. */
+    /**
+     * Las manos se buscan como mucho 1 de cada 3 fotogramas, sobre el fotograma con este lado largo. Antes se
+     * reducía a 320, pero no ahorraba casi nada: MediaPipe busca las palmas en una copia de 192×192 de toda la
+     * imagen, y luego recorta cada mano de la imagen que recibe para sacar sus 21 puntos. A 320, una mano de
+     * 70 px salía borrosa al ampliarla a 224: peores puntos y, probablemente, peor gesto (en el POCO, a veces
+     * costaba que el gesto contara; 2026-12-03).
+     */
     const val GESTURE_EVERY = 3
-    const val GESTURE_LONG_SIDE = 320
+    const val GESTURE_LONG_SIDE = 640
 
     /**
      * Galería del gesto (solo en memoria, CLAUDE.md §5.4): de quien da el consentimiento con la palma se guardan

@@ -31,7 +31,8 @@ sealed interface Consent {
  * - si su caja toca la de otra cara: el tracker podría haber saltado de una a otra;
  * - con la lista blanca, en cuanto un reconocimiento falla (o se borra a esa persona).
  * Al volver a ANON por las dos primeras, se pierde todo: el gesto y el historial de reconocimientos. Hay que
- * volver a dar el consentimiento o a ser reconocido.
+ * volver a dar el consentimiento o a ser reconocido. Solo una palma que se está sosteniendo (aún sin
+ * consentimiento) aguanta un momento sin confirmar, hasta `gapMs`, como cuando no se ve la palma.
  *
  * Gesto: la palma abierta junto a la cara (y solo de esa cara) durante PALM_HOLD_MS seguidos, con la cara de
  * frente. Va ligado al track: no se guarda nada.
@@ -64,6 +65,9 @@ class FaceConsent(
     fun palmProgressMs(id: Int, nowMs: Long): Long? =
         states[id]?.takeIf { it.palmSinceMs >= 0 && !it.gesture }?.let { nowMs - it.palmSinceMs }
 
+    /** Si el track `id` está de frente según su última detección con puntos (null si no se sabe). Para el overlay. */
+    fun frontal(id: Int): Boolean? = states[id]?.frontal
+
     /** Reconocimientos recientes del track `id` que han dado `personId`, para el overlay. */
     fun recognitions(id: Int): List<Int?> = states[id]?.results?.toList().orEmpty()
 
@@ -88,9 +92,23 @@ class FaceConsent(
             val st = states.getOrPut(face.id) { State() }
             if (face.frontal != null) st.frontal = face.frontal
 
-            if (!face.confirmed || overlapsAnother(i, faces)) {
-                // Fail-closed: sin confirmar, o pegada a otra cara, no sabemos si sigue siendo la misma persona.
+            if (overlapsAnother(i, faces)) {
+                // Fail-closed: pegada a otra cara, el tracker puede haber saltado de una persona a otra.
                 states[face.id] = State().also { it.frontal = st.frontal }
+                continue
+            }
+            if (!face.confirmed) {
+                // Fail-closed: sin confirmar no sabemos si sigue siendo la misma persona, así que se tapa y pierde
+                // el consentimiento. Pero la palma que estaba sosteniendo (aún tapada) no se pierde por un momento:
+                // YuNet falla a veces un fotograma clave con la mano tan cerca, o el flujo se pierde al pasar la
+                // mano. Si pasa más de `gapMs` sin contar la palma, se empieza de cero (abajo, al confirmarse).
+                states[face.id] = State().also {
+                    it.frontal = st.frontal
+                    if (!st.gesture && nowMs - st.lastPalmMs <= gapMs) {
+                        it.palmSinceMs = st.palmSinceMs
+                        it.lastPalmMs = st.lastPalmMs
+                    }
+                }
                 continue
             }
 
@@ -99,6 +117,9 @@ class FaceConsent(
                 while (st.results.size > history) st.results.removeFirst()
             }
 
+            // Si hace más de `gapMs` que la palma no cuenta (no se ve, o la cara no estaba confirmada), de cero.
+            // Antes de contar la de este fotograma: si no, una palma que vuelve tras mucho rato heredaría lo de antes.
+            if (!st.gesture && st.palmSinceMs >= 0 && nowMs - st.lastPalmMs > gapMs) st.palmSinceMs = -1
             if (owners != null) {
                 if (owners[i] && st.frontal == true) {
                     if (st.palmSinceMs < 0) st.palmSinceMs = nowMs
@@ -106,7 +127,6 @@ class FaceConsent(
                     if (nowMs - st.palmSinceMs >= holdMs) st.gesture = true
                 }
             }
-            if (!st.gesture && st.palmSinceMs >= 0 && nowMs - st.lastPalmMs > gapMs) st.palmSinceMs = -1
 
             st.consent = when {
                 st.gesture -> Consent.Gesture

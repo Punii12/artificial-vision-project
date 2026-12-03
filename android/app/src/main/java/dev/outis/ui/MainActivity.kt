@@ -34,6 +34,9 @@ import dev.outis.consent.Consent
 import dev.outis.consent.ConsentWorker
 import dev.outis.consent.Enrollment
 import dev.outis.consent.SFaceEmbedder
+import dev.outis.consent.ConsentGeometry
+import dev.outis.consent.Hand
+import dev.outis.consent.PalmPlace
 import dev.outis.consent.SessionGallery
 import dev.outis.consent.WhitelistStore
 import dev.outis.detect.PlateWorker
@@ -297,7 +300,9 @@ class MainActivity : ComponentActivity() {
     /**
      * Hilo de análisis: estadísticas y, por cada track, lo que se está tapando con su id. Verde = detectado
      * por YuNet; cian = seguido por flujo o NCC (con los fotogramas que lleva sin YuNet); naranja = predicho
-     * (con los fotogramas que lleva sin medirse); blanco = destapado con consentimiento.
+     * (con los fotogramas que lleva sin medirse); blanco = destapado con consentimiento. Con el consentimiento,
+     * cada cara tapada dice cuánto lleva la palma y si está de lado (entonces la palma no cuenta), y cada mano que
+     * ve MediaPipe sale en amarillo con su gesto, su puntuación y, si es una palma abierta, si cuenta y por qué no.
      */
     private fun debugOverlay(pipeline: Pipeline): DebugOverlay {
         val tracker = pipeline.tracker
@@ -306,6 +311,7 @@ class MainActivity : ComponentActivity() {
         val now = System.nanoTime() / 1_000_000
         val boxes = tracker.tracks.map { t ->
             val palm = consent.palmProgressMs(t.id, now)?.let { " palma %.1f/%.0f s".format(it / 1000f, Config.PALM_HOLD_MS / 1000f) }.orEmpty()
+            val side = if (consent.frontal(t.id) == false) " de lado" else ""
             val (label, state) = when (val c = consent.consent(t.id)) {
                 Consent.Gesture -> "#${t.id} destapada (gesto)" to TrackState.VISIBLE
                 is Consent.Whitelisted -> {
@@ -313,13 +319,27 @@ class MainActivity : ComponentActivity() {
                     "#${t.id} destapada: $who" to TrackState.VISIBLE
                 }
                 null -> when {
-                !t.isLost -> "#${t.id}$palm" to TrackState.DETECTED
-                t.isRelocalized && flow -> "#${t.id} flujo ${t.misses}/${Config.FACE_FLOW_MAX_MISSES}" to TrackState.RELOCALIZED
+                !t.isLost -> "#${t.id}$palm$side" to TrackState.DETECTED
+                t.isRelocalized && flow -> "#${t.id} flujo ${t.misses}/${Config.FACE_FLOW_MAX_MISSES}$palm$side" to TrackState.RELOCALIZED
                 t.isRelocalized -> "#${t.id} NCC ${t.misses}/${Config.TRACK_NCC_MAX_AGE}" to TrackState.RELOCALIZED
-                else -> "#${t.id} perdido ${t.sinceMeasured}/${Config.TRACK_MAX_AGE}" to TrackState.PREDICTED
+                else -> "#${t.id} perdido ${t.sinceMeasured}/${Config.TRACK_MAX_AGE}$palm" to TrackState.PREDICTED
                 }
             }
             DebugBox(tracker.coverBox(t), label, state)
+        }
+        val faceBoxes = tracker.tracks.map { it.box }
+        val hands = pipeline.lastHands.map { h ->
+            val why = when {
+                h.isOpenPalm -> when (ConsentGeometry.palmPlace(h.center, faceBoxes)) {
+                    PalmPlace.BESIDE_ONE -> "cuenta"
+                    PalmPlace.OVER_FACE -> "sobre la cara"
+                    PalmPlace.AMBIGUOUS -> "junto a dos caras"
+                    PalmPlace.AWAY -> "lejos de la cara"
+                }
+                h.gesture == Hand.OPEN_PALM -> "puntuación < %.2f".format(Config.PALM_MIN_SCORE)
+                else -> null
+            }
+            DebugBox(h.box, "${h.gesture} %.2f".format(h.score) + (why?.let { " · $it" } ?: ""), TrackState.HAND)
         }
         val pt = pipeline.plateTracker
         val plates = pt.tracks.map { t ->
@@ -327,7 +347,7 @@ class MainActivity : ComponentActivity() {
             DebugBox(pt.coverBox(t), label, TrackState.PLATE)
         }
         val cars = pipeline.lastCars.map { DebugBox(it.box, it.label, TrackState.CAR) }
-        return DebugOverlay(stats.lines(), cars + boxes + plates)
+        return DebugOverlay(stats.lines(), cars + boxes + plates + hands)
     }
 
     private fun setupControls(yunet: YuNetFaceDetector) {

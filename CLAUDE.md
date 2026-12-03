@@ -150,6 +150,7 @@ Todo ocurre en el mismo sistema de coordenadas: se rota **antes** de detectar. E
 	- si deja de estar **confirmado**: no lo vio el detector en el último fotograma clave, o va a velocidad constante porque el flujo lo ha perdido.
 - **Gesto:**
 	- Palma abierta (MediaPipe) junto a la cara (a su lado o por encima) durante ≥ 3 s **y** cara de frente según los puntos de YuNet, en el mismo track. Si la palma está cerca de dos caras, no hay consentimiento.
+	- Una palma **sobre** una cara no cuenta para nadie: taparse la cara con la mano es el gesto de "no me grabes". Al principio contaba, y en el POCO una mano tapando media cara la destapó (2026-12-03).
 	- El consentimiento va ligado al track. Además, quien hace el gesto queda en la **galería del gesto, solo en memoria** (decidido con el usuario el 2026-12-03: repetir el gesto cada vez que la cara se pierde un momento molestaba).
 		- Se guardan hasta 5 firmas de SFace de su cara mientras está destapada por el gesto. Si sale de plano y vuelve, se la reconoce como a la lista blanca, sin repetir el gesto.
 		- No se escribe nada en disco. Se pierde al cerrar la app o con "Olvidar gestos" (en la lista blanca).

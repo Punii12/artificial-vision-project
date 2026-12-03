@@ -1,6 +1,7 @@
 package dev.outis.consent
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import com.google.mediapipe.tasks.core.Delegate
 import dev.outis.detect.Detection
@@ -13,7 +14,7 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * El trabajo pesado del consentimiento (H6, H7), en un hilo aparte para no frenar el fotograma:
  * - las firmas de SFace de las caras que toca reconocer, y la del alta en curso;
- * - las palmas abiertas, con MediaPipe (en la GPU si se puede; si no, en la CPU).
+ * - las manos y su gesto, con MediaPipe (en la GPU si se puede; si no, en la CPU).
  * Mientras tanto, las caras siguen tapadas: una respuesta que tarda solo retrasa que alguien se destape
  * (fail-closed). Si algo falla, se registra y no se destapa a nadie.
  *
@@ -34,13 +35,13 @@ class ConsentWorker(
 
     /**
      * Lo hallado en el fotograma `frameIndex`: la firma de cada cara (por id de track), la del alta (o null), las
-     * palmas (o null si no se buscaron) y lo que tardó.
+     * manos (o null si no se buscaron) y lo que tardó.
      */
     class Result(
         val frameIndex: Long,
         val embeddings: Map<Int, FloatArray>,
         val enrollEmbedding: FloatArray?,
-        val palms: List<Palm>?,
+        val hands: List<Hand>?,
         val ms: Float,
     )
 
@@ -101,19 +102,19 @@ class ConsentWorker(
             val t0 = System.nanoTime()
             var embeddings: Map<Int, FloatArray> = emptyMap()
             var enrollEmbedding: FloatArray? = null
-            var palms: List<Palm>? = null
+            var hands: List<Hand>? = null
             try {
                 val sface = embedder
                 if (sface != null) {
                     embeddings = jobFaces.mapNotNull { f -> sface.embed(bgr, f.detection)?.let { f.trackId to it } }.toMap()
                     enrollEmbedding = jobEnroll?.let { sface.embed(bgr, it) }
                 }
-                if (wantsPalms) palms = palms()?.find(small, frameW, frameH)
+                if (wantsPalms) hands = palms()?.find(small, frameW, frameH, SystemClock.uptimeMillis())
             } catch (t: Throwable) {
                 // Fail-closed: sin respuesta, nadie se destapa.
                 Log.e(TAG, "Consentimiento: el trabajo ha fallado", t)
             } finally {
-                result.set(Result(frameIndex, embeddings, enrollEmbedding, palms, (System.nanoTime() - t0) / 1e6f))
+                result.set(Result(frameIndex, embeddings, enrollEmbedding, hands, (System.nanoTime() - t0) / 1e6f))
                 busy.set(false)
             }
         }

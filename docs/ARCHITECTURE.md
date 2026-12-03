@@ -267,7 +267,7 @@ hilo de análisis, cada fotograma, después del tracker de caras (solo lo barato
        fotograma clave → SFace en hasta 2 caras (por turnos; primero las ya destapadas por la lista blanca o
        la galería, que hay que confirmar; luego las destapadas por el gesto a las que les faltan firmas;
        luego el resto, si la lista o la galería no están vacías), y la del alta si hay UNA cara de frente y ≥ 80 px
-       como mucho cada 3 fotogramas y con alguna cara → MediaPipe (en la GPU) sobre el fotograma a 320 px
+       como mucho cada 3 fotogramas y con alguna cara → MediaPipe (en la GPU, modo VIDEO) sobre el fotograma entero
   3. FaceConsent.update → tracks VISIBLE → tracker.cover(visibles): ni su detección ni su caja se tapan
 hilo ConsentWorker: SFace (alignCrop + firma) y MediaPipe, sobre copias hechas antes de pixelar
 ```
@@ -275,11 +275,16 @@ hilo ConsentWorker: SFace (alignCrop + firma) y MediaPipe, sobre copias hechas a
 - **Qué es "confirmado"** (para seguir `VISIBLE`): detectado en el último fotograma clave (`misses` < 3 con el flujo, 0 sin él) y seguido sin perderse (`sinceMeasured` = 0). Si no, vuelve a `ANON` y pierde el consentimiento: hay que volver a hacer el gesto o a ser reconocido 4 de 6 veces.
 - **Si toca a otra cara**, también: si dos caras se cruzan, el tracker puede intercambiarlas.
 - **Gesto** (`FaceConsent`, `ConsentGeometry`, `PalmFinder`):
-	- MediaPipe Gesture Recognizer (`gesture_recognizer.task`: detector de manos + clasificador de gestos) sobre el fotograma reducido a 320 px, antes de pixelar.
+	- MediaPipe Gesture Recognizer (`gesture_recognizer.task`: detector de manos + clasificador de gestos) sobre el fotograma entero, antes de pixelar, en modo VIDEO.
+		- Al principio iba a 320 px y en modo IMAGE, y en el POCO a veces costaba que el gesto contara (2026-12-03). A 320, MediaPipe recortaba la mano de una imagen pequeña para sacar sus puntos, y salían peores. El fotograma entero apenas cuesta más: las palmas se buscan siempre en una copia de 192×192.
+		- En modo VIDEO, una mano ya encontrada se sigue con los puntos del resultado anterior en vez de buscarla desde cero, así que se pierde menos.
 	- Cuenta "Open_Palm" con puntuación ≥ 0,6. El centro de la palma es la media de la muñeca y los nudillos.
 	- "Junto a la cara": hasta 1,5 anchos a cada lado, 1,5 altos por encima y medio alto por debajo. Si una palma cae junto a dos caras, no cuenta para ninguna.
+	- **Pero no sobre la cara:** si el centro de la palma cae en la caja de alguna cara, ampliada un 25 % por lado, no cuenta para nadie. Taparse la cara con la mano es el gesto de "no me grabes". Al principio la zona incluía la cara, y en el POCO una mano tapando media cara la destapó (2026-12-03). Tampoco cuenta para la cara de al lado, aunque caiga en su zona.
 	- "De frente": ojos casi horizontales (≤ 20°) y nariz casi en su mediatriz (≤ 0,25 de la distancia entre ojos), con los puntos de la última detección de YuNet. El modo clásico (Haar) no da puntos, así que con él no hay gesto ni lista blanca.
-	- 3 s seguidos. Si la palma deja de verse más de 600 ms, se empieza de cero.
+	- 3 s seguidos. Si la palma deja de contar más de 600 ms, se empieza de cero.
+		- Un momento sin confirmar la cara (YuNet falla un fotograma clave con la mano tan cerca, o el flujo se pierde al pasar la mano) cuenta como un momento sin palma: la cara sigue tapada, pero no se pierde lo que llevaba la palma. Al principio se perdía, y era otra razón de que costara.
+		- Un gesto ya dado sí se pierde en cuanto la cara deja de estar confirmada (fail-closed).
 - **Galería del gesto** (`SessionGallery`, 2026-12-03): el consentimiento del gesto se perdía en cuanto la cara dejaba de estar confirmada (al girarla, taparla o salir de plano), y había que repetir el gesto. Ahora quien lo hace queda recordado, solo en memoria:
 	- mientras su track está destapado por el gesto, se guardan hasta 5 firmas de SFace de su cara, de frente y con ≥ 300 ms entre ellas;
 	- la primera tal cual, y las demás solo si se parecen (coseno ≥ 0,45) a alguna de las que ya tiene: si el tracker saltara a otra cara, la de la otra persona no entra;
@@ -329,7 +334,8 @@ hilo ConsentWorker: SFace (alignCrop + firma) y MediaPipe, sobre copias hechas a
 - **Grabación:** una cara `VISIBLE` sale sin pixelar también en el vídeo. Es lo que se ha consentido.
 - **En "Depuración":**
 	- caras destapadas en blanco, con el motivo ("destapada (gesto)", "destapada: recordada (gesto)", "destapada: Ana");
-	- el progreso de la palma ("palma 1,6/3 s");
+	- el progreso de la palma ("palma 1,6/3 s"), y "de lado" si la cara no está de frente (la palma no cuenta);
+	- cada mano que ve MediaPipe, en amarillo, con su gesto y su puntuación ("Open_Palm 0,82") y, si es una palma abierta, si cuenta o por qué no ("sobre la cara", "lejos de la cara", "junto a dos caras", "puntuación < 0,60");
 	- botón "Consentimiento: sí/no" (con "no", se tapa todo);
 	- etapa "cons" y "N destapadas".
 

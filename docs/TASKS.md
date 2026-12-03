@@ -30,8 +30,8 @@ Se decide al llegar al H4b.
 - Para regenerarlo, se vuelve a descargar y se repite el script.
 - *Ojo:* el propio dataset tapa algunos caracteres de cada matrícula con un recuadro gris liso (los `*` de `lp_id`). Puede afectar al SVM de HOG, porque los positivos tienen zonas sin bordes. Hay que medirlo al entrenar.
 
-**D4. ¿Gesto y lista blanca?** · H6 y H7
-Decidir más adelante si se hacen o se descartan.
+**D4. ¿Gesto y lista blanca?** · ✅ resuelta (2026-12-03)
+Se hacen los dos, en la rama `consentimiento` (ver H6 y H7).
 
 ---
 
@@ -581,8 +581,8 @@ Decidido con el usuario: NanoDet (opencv_zoo) para los vehículos, y zona probab
 	- Tapa más que NanoDet + recortes (94,3 %), a la mitad de coste. Los FP en coches suben de 0,041 a 0,063; fuera de los coches, igual.
 	- Umbral más alto en los recortes (0,5 o más) pierde matrículas pequeñas más deprisa que FP.
 	- `VEHICLE_GATE_MARGIN`, `VEHICLE_CROP_MAX_WIDTH`, `VEHICLE_CROP_MARGIN` y `VEHICLE_CROP_THRESHOLD`, en los dos lados. *Tests:* casos compartidos de `small_vehicle_crops` y de `combine_single` con recortes. 71 tests en la app.
-- [ ] [and] **Probar en el POCO** la v3 con recortes: matrículas de coches pequeños o lejanos, búsqueda (estimada ~200 ms), fps; mejor con coches de verdad que con fotos en una pantalla.
-- [ ] **fps:** el cuello de botella ya es YuNet (~60 ms de "det"). Opciones: detección a 480 px, o caras cada N fotogramas + flujo óptico (como las matrículas).
+- [ ] [and] **Probar en el POCO** la v3 con recortes (*primera impresión, 2026-12-03:* muy pocos falsos positivos y buen seguimiento de las matrículas cercanas; falta probar las lejanas): matrículas de coches pequeños o lejanos, búsqueda (estimada ~200 ms), fps; mejor con coches de verdad que con fotos en una pantalla.
+- [x] **fps:** el cuello de botella ya es YuNet (~60 ms de "det"). Resuelto en la rama `caras-flujo`: caras cada 3 fotogramas + flujo óptico.
 - [ ] [lab] (Opcional) Lucas-Kanade en NumPy, frente a `cv2.calcOpticalFlowPyrLK`, como miniproyecto (tema 6).
 
 ---
@@ -605,10 +605,16 @@ Decidido con el usuario (N = 3): en el POCO, YuNet a 640 px tardaba ~60 ms de lo
 	- si se notan tirones (los fotogramas clave siguen tardando ~70 ms);
 	- caras moviéndose, entrando en plano y girando la cabeza;
 	- máscaras "fantasma" al tapar la cara con la mano.
+	- *Primera impresión (2026-12-03):* el seguimiento de las caras cercanas es bastante bueno. Falta probar las lejanas.
 - [ ] (Si hay tirones) El detector de caras en un hilo aparte, como las matrículas, trayendo sus detecciones al presente con el flujo.
 - [x] **Con varias caras, 2 fps en el POCO** (2026-12-03). Causa encontrada: una llamada a Lucas-Kanade (ida y vuelta) por cara y por matrícula, y cada una reconstruye las pirámides de los dos fotogramas enteros. Ahora, una sola llamada por fotograma para todas las caras (`Relocalizer.prepare`) y otra para todas las matrículas (`PointFlow.trackAll`). En el PC, con 20 caras: 78 ms → 15 ms. *Tests:* 4 nuevos (una llamada con varias caras y con varias matrículas; en un fotograma clave, solo las no detectadas; `trackAll`). 116 en total.
 	- El overlay dice en qué porcentaje de fotogramas se ejecuta YuNet: con muchas caras, si el flujo de alguna falla, el siguiente fotograma es clave.
-- [ ] [and] **Probar en el POCO con varias caras:** fps, la línea de etapas (sobre todo "trk" y "det") y "YuNet en el N %". Si "det" sigue alto porque YuNet va casi siempre, decidir con el usuario si se relaja el fotograma clave forzado (CLAUDE.md §5.1 pide preguntar).
+- [x] [and] **Probado en el POCO con varias caras** (2026-12-03): con ~30 caras, de 2 a ~12 fps. Decidido con el usuario: se deja así, porque lo normal no son multitudes.
+	- Si algún día hace falta más, lo siguiente sería, mirando antes la línea de etapas ("trk", "det") y "YuNet en el N %":
+		- relajar el fotograma clave forzado (CLAUDE.md §5.1 pide preguntar);
+		- un tope de puntos por fotograma (con 30 caras son 600);
+		- el detector en un hilo aparte;
+		- la optimización final (arriba).
 
 ## Hito 6 — (Opcional) Gesto de consentimiento (rama `consentimiento`, 2026-12-03)
 
@@ -620,6 +626,14 @@ Decidido con el usuario (D4): se hacen el H6 y el H7, en la misma rama. Alcance:
 - [x] El consentimiento va ligado al track: se pierde si el track deja de estar confirmado o toca a otro. En "Depuración", "destapada (gesto)" y el progreso de la palma.
 - [x] *Tests:* `ConsentGeometryTest` (4) y `FaceConsentTest` (11): 3 s, la palma que desaparece, de perfil, palma ambigua, sin confirmar, tocando a otra cara…
 - [ ] [and] **Probar en el POCO:** gesto con una y con dos personas, de perfil, al cruzarse, con la mano tapando la cara; coste (etapa "cons").
+	- *Primera prueba (2026-12-03):* funciona bien. Falta probarlo con la mano izquierda: el código no distingue manos (la zona es simétrica y MediaPipe da "Open_Palm" con las dos).
+	- [x] **Una mano tapando media cara la destapaba:** la zona de la palma incluía la propia cara. Ahora una palma sobre una cara (su caja + 25 % por lado) no cuenta para nadie. `PALM_FACE_EXCLUSION`; *tests:* 2 más en `ConsentGeometryTest`.
+	- [x] **A veces costaba que el gesto contara** (y por eso no salía con la mano izquierda: el código no distingue manos). Tres cambios, sin saber aún cuál pesa más:
+		- MediaPipe sobre el fotograma entero (antes, reducido a 320 px: puntos de la mano peores);
+		- en modo VIDEO (sigue la mano entre búsquedas) en vez de IMAGE;
+		- un momento sin confirmar la cara ya no tira lo que llevaba la palma (cuenta como un momento sin palma, ≤ 600 ms).
+		- En "Depuración": cada mano que ve MediaPipe, con su gesto, su puntuación y por qué no cuenta; y "de lado" en las caras. *Tests:* 3 más (`FaceConsentTest` 2, `ConsentGeometryTest` 1). 121 en total.
+	- [ ] [and] **Probar en el POCO** si ahora cuesta menos, con las dos manos. Si sigue costando, mirar en "Depuración" qué dice la mano: si sale con puntuación baja, bajar `PALM_MIN_SCORE` (0,6); si sale "de lado", el límite de frente; si se pierde a ratos, subir `PALM_GAP_MS` (600 ms).
 - [x] **Galería del gesto, solo en memoria** (`SessionGallery`, 2026-12-03). En el POCO, repetir el gesto cada vez que la cara se perdía un momento era molesto. Decidido con el usuario: quien hace el gesto queda recordado en memoria (5 firmas de SFace, como mucho 20 personas), y si vuelve se le reconoce como a la lista blanca. Nada en disco; "Olvidar gestos" en el diálogo de la lista blanca. *Tests:* `SessionGalleryTest` (6).
 - [ ] [and] **Probar en el POCO:** gesto, salir de plano y volver (y girar o tapar la cara un momento): ¿se destapa sola en ~1 s? Que otra persona que entra después no herede el gesto. "Olvidar gestos".
 
@@ -629,7 +643,7 @@ Decidido con el usuario (D4): se hacen el H6 y el H7, en la misma rama. Alcance:
 - [x] Alta con consentimiento explícito (texto y nombre), 5 firmas de una sola cara de frente (`Enrollment`), almacenamiento interno atómico (`WhitelistStore`), sin fotos y sin copias de seguridad, y opción de borrar a una persona.
 - [x] Histéresis 4/6, y vuelta a `ANON` en cuanto un reconocimiento falla, si se borra a la persona, si el track deja de estar confirmado o si toca a otro track.
 - [x] *Tests:* `WhitelistTest` (6), `EnrollmentTest` (5) y el `cover` con caras destapadas en `TrackerTest`. 104 en total.
-- [ ] **Umbral (0,5) sin calibrar.** Para un FAR muy bajo hace falta un conjunto con identidades (por ejemplo, LFW, descarga). Hasta entonces, más estricto que el de opencv_zoo (0,363).
+- [x] ~~**Umbral (0,5) sin calibrar.**~~ Calibrado con LFW: 0,45 (más abajo). Para un FAR muy bajo hace falta un conjunto con identidades (por ejemplo, LFW, descarga). Hasta entonces, más estricto que el de opencv_zoo (0,363).
 - [ ] [and] **Probar en el POCO:**
 	- alta (una persona, y otra entrando en plano a mitad);
 	- reconocimiento de frente, de lado y con poca luz;
@@ -649,7 +663,7 @@ Decidido con el usuario (D4): se hacen el H6 y el H7, en la misma rama. Alcance:
 	- Con 0,5 se perdía el 9–15 % de las buenas, y por eso costaba destaparse con 4 de 6. El 0,363 de opencv_zoo es un FAR del 0,1 %. Tabla en `ARCHITECTURE.md` §3.8.
 	- En LFW, el tamaño apenas influye.
 - [x] **SFace sobre el fotograma entero**, no sobre la imagen de detección: con la detección a 320 o 480 px, la cara tenía menos píxeles. `Detection.scaled` (con test).
-- [ ] [and] **Volver a probar en el POCO:** reconocimiento a 1–2 m (también con la detección a 480 y 320), fps, "consentimiento: hilo … ms · manos: GPU/CPU"; y, sobre todo, que no destape a otras personas.
+- [ ] [and] **Volver a probar en el POCO:** *primera impresión (2026-12-03):* el reconocimiento es bueno, el alta no se deja hacer con otras personas en plano y parece que no destapa a nadie más, aunque esto último aún no está confirmado. Queda: reconocimiento a 1–2 m (también con la detección a 480 y 320), fps, "consentimiento: hilo … ms · manos: GPU/CPU"; y, sobre todo, que no destape a otras personas.
 - [ ] (Si pesa) SFace en int8 (~10 MB; 99,32 % frente a 99,40 % en opencv_zoo).
 
 ## Hito 8 — (Opcional) Medición de fugas

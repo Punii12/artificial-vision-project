@@ -7,6 +7,7 @@ import dev.outis.consent.ConsentWorker
 import dev.outis.consent.Enrollment
 import dev.outis.consent.FaceConsent
 import dev.outis.consent.FaceView
+import dev.outis.consent.Hand
 import dev.outis.consent.Palm
 import dev.outis.consent.SessionGallery
 import dev.outis.consent.WhitelistStore
@@ -90,8 +91,15 @@ class Pipeline(
     /** Ancho (px del fotograma) de la cara del alta cuya firma se ha pedido al hilo. */
     private var pendingEnrollWidth = 0f
 
-    /** El fotograma reducido para MediaPipe. */
+    /** El fotograma reducido para MediaPipe (si GESTURE_LONG_SIDE es menor que el fotograma). */
     private val gestureSmall = Mat()
+
+    /**
+     * Las manos de la última búsqueda de MediaPipe, con su gesto y su puntuación, en coordenadas del fotograma en
+     * que se buscaron. Solo para "Depuración": ver qué ve MediaPipe cuando el gesto no cuenta.
+     */
+    var lastHands: List<Hand> = emptyList()
+        private set
 
     /** El fotograma entero en BGR, para SFace, si la detección va a menos resolución. */
     private val fullBgr = Mat()
@@ -352,7 +360,10 @@ class Pipeline(
                 if (consent.consent(id) == Consent.Gesture) gallery.add(id, emb, now)
                 recognized[id] = listOfNotNull(list?.best(emb), gallery.best(emb)).maxByOrNull { it.similarity }?.personId
             }
-            palms = res.palms
+            res.hands?.let { hands ->
+                lastHands = hands
+                palms = hands.filter { it.isOpenPalm }.map { it.center }
+            }
             val emb = res.enrollEmbedding
             if (e != null && emb != null) onEnrollment?.invoke(e, e.offer(now, 1, pendingEnrollWidth, true, emb))
         }
@@ -399,9 +410,17 @@ class Pipeline(
             }
             val wantPalms = consentOn && worker.canGesture && tracker.tracks.isNotEmpty() &&
                 frameIndex - lastPalmJob >= Config.GESTURE_EVERY
-            if (wantPalms) {
-                val s = Geometry.detectionSize(rgba.cols(), rgba.rows(), Config.GESTURE_LONG_SIDE)
-                Imgproc.resize(rgba, gestureSmall, Size(s.width.toDouble(), s.height.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+            val palmsImage = when {
+                !wantPalms -> null
+                else -> {
+                    val s = Geometry.detectionSize(rgba.cols(), rgba.rows(), Config.GESTURE_LONG_SIDE)
+                    if (s.width == rgba.cols() && s.height == rgba.rows()) {
+                        rgba                      // el hilo lo copia antes de que se pixele nada
+                    } else {
+                        Imgproc.resize(rgba, gestureSmall, Size(s.width.toDouble(), s.height.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+                        gestureSmall
+                    }
+                }
             }
             // SFace, sobre el fotograma entero en BGR (si la detección va a 640, ya es `bgr`).
             val frameBgr = when {
@@ -411,7 +430,7 @@ class Pipeline(
             }
             val taken = worker.offer(
                 frameIndex, frameBgr, faces, enrollDetection?.scaled(sx, sy),
-                if (wantPalms) gestureSmall else null, rgba.cols(), rgba.rows(),
+                palmsImage, rgba.cols(), rgba.rows(),
             )
             if (taken) {
                 if (wantPalms) lastPalmJob = frameIndex
@@ -421,6 +440,7 @@ class Pipeline(
 
         if (!consentOn) {
             consent.clear()
+            lastHands = emptyList()
             return emptySet()
         }
 

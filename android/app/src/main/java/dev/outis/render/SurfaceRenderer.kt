@@ -32,6 +32,7 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
     private val carPaint = boxPaint(CAR_COLOR)
     private val visiblePaint = boxPaint(Color.WHITE)
     private val lostPaint = boxPaint(LOST_COLOR)
+    private val handPaint = boxPaint(Color.YELLOW)
 
     init {
         holder.addCallback(this)
@@ -95,6 +96,7 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
                 TrackState.PLATE -> platePaint
                 TrackState.CAR -> carPaint
                 TrackState.VISIBLE -> visiblePaint
+                TrackState.HAND -> handPaint
             }
             canvas.drawRect(left, top, dst.left + b.box.right * sx, dst.top + b.box.bottom * sy, paint)
             canvas.drawText(b.label, left + LABEL_INSET_PX, top + TEXT_SIZE_PX, textPaint)
