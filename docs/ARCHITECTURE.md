@@ -101,8 +101,7 @@ detect/      FaceDetector (interfaz), Detection, YuNetFaceDetector, HaarFaceDete
              espejado + NMS), nms (Kotlin puro; gemelo de lab/anon/nms.py),
              [hito 4b] HogFaceDetector, ClassicFaceDetector (Haar ∪ HOG + NMS),
              PlateDetector (CNN de matrículas, OpenCV DNN), decodeCenterNet (Kotlin puro; gemelo de
-             lab/anon/centernet.py::decode), CarDetector (NanoDet, OpenCV DNN) y NanoDet (Kotlin puro; gemelo
-             de lab/anon/nanodet.py), PlateSearch (Kotlin puro; gemelo de lab/anon/plate_search.py),
+             lab/anon/centernet.py::decode), PlateSearch (Kotlin puro; gemelo de lab/anon/plate_search.py),
              PlateFinder (vehículos → matrículas) y PlateWorker (su hilo)
 geom/        Box (con iou), IntRect, IntSize, Geometry (Kotlin puro; gemelo de lab/anon/boxes.py),
              Homography (Kotlin puro; map ≡ lab/anon/orb_homography.py::apply_homography)
@@ -260,40 +259,52 @@ botón Parar / salir de la app / error ─► Recorder.stop ─► IS_PENDING = 
 hilo de análisis, en CADA fotograma:
   gris → PlateTracker.step: cada máscara se mueve con el flujo óptico (Lucas-Kanade) de sus puntos
        → si ha acabado una búsqueda: lo hallado se trae con el flujo desde su fotograma hasta este y se asocia
-       → si el hilo de búsqueda está libre: se le da una copia de este fotograma (sin pixelar)
+       → si el hilo de búsqueda está libre y ha descansado PLATE_SEARCH_REST = 5 fotogramas desde la última:
+         se le da una copia de este fotograma (sin pixelar)
        → cajas (+ PLATE_ANON_MARGIN) → pixelado
-hilo de búsqueda (PlateWorker), lo más rápido que puede (~100 ms en el PC):
-  NanoDet (vehículos ≥ 0,2) → la CNN de matrículas en el recorte de cada vehículo (×1,5, lado ≤ 384)
-  + la CNN en el fotograma entero a 320 px (solo ≥ 0,5) → PlateSearch.combine → matrículas + zonas probables
+hilo de búsqueda (PlateWorker), ~55 ms en el PC:
+  la CNN, una pasada sobre el fotograma (640×480): matrículas (paso 8) + vehículos (paso 16, ≥ 0,3)
+  + la CNN en el recorte ampliado ×1,5 de cada vehículo estrecho (< 300 px): sus matrículas pequeñas
+  → PlateSearch.combineSingle: matrículas ≥ 0,4 (0,45 en los recortes) dentro de un vehículo (caja +20 %),
+    o ≥ 0,5 en cualquier sitio
 ```
 
 - **Por qué una CNN y no lo clásico:** las candidatas (Sobel + Otsu + morfología) solo encontraban la mitad de las matrículas de UC3M-LP, y el HOG+SVM no tenía un buen punto de trabajo: o 13 falsos positivos por imagen, o se le escapaba un tercio. El HOG+SVM y las candidatas quedan en `lab/` como la parte clásica.
 - **La red:** CenterNet sobre MobileNetV3-small preentrenada en ImageNet (torchvision, licencia BSD), con un FPN pequeño de 64 canales y tres cabezas: el heatmap del centro, el tamaño (en log, en unidades de la rejilla) y el desplazamiento dentro de la celda. Normaliza la entrada ella misma, así que recibe RGB en 0–255. Entrenada con UC3M-LP en `lab/train/plate_cnn.py`.
 - **Negativos de COCO:** UC3M-LP solo tiene calles con coches. Entrenada solo con eso, la primera versión veía matrículas en cualquier texto o teclado (54 tracks falsos en 20 s, enfocando a una pantalla). Por eso se entrena también con fotos de COCO sin vehículos, con más peso para las que tienen texto (teclados, pantallas, libros). Su objetivo es un heatmap vacío.
 - **Solo dentro de vehículos (rama `matriculas-coches`).** Aun con los negativos, en el móvil seguía viendo matrículas donde no había coches. Ahora un falso positivo necesita a la vez un vehículo falso y una matrícula falsa dentro.
-	- **Vehículos:** NanoDet-Plus de opencv_zoo (`assets/nanodet.onnx`, COCO: coche, moto, autobús, camión), con OpenCV DNN como YuNet. Su entrada es fija, de 416×416, así que el fotograma va con *letterbox*.
-	- **La CNN mira el recorte de cada vehículo ampliado ×1,5** (sin pasar de 384 px de lado): las matrículas lejanas salen más grandes (las de < 40 px tapadas pasan de 83 % a 93 %).
-	- **Coches muy cercanos:** NanoDet no ve bien un coche que llena la imagen o se sale de ella. Para esos, la CNN también mira el fotograma entero a 320 px, pero solo acepta puntuaciones ≥ 0,5. El texto y los teclados no pasaban de 0,45.
-	- **Zona probable (fail-closed):** un vehículo seguro (≥ 0,3) y cercano (≥ 200 px de ancho) en el que no se encuentra matrícula tapa la franja donde suele estar: x de 5 % a 95 % de su caja, y de 35 % a 97 %. Ahí caen el 90 % de las matrículas de UC3M-LP. En fotos fijas casi nunca hace falta, pero en vídeo cubre los fotogramas en que la matrícula sale movida.
-	- **Medido** (`lab/eval/plate_cars_eval.py`, 640 px): en UC3M-LP test tapa el 97,1 % (93 · 99 · 99 · 99 % por anchos) con 0,09 FP/imagen. La CNN sola en toda la imagen tapaba el 94,7 % con 0,12. En COCO sin vehículos da 0,003 FP/imagen, antes 0,026.
-- **En un hilo aparte (`PlateWorker`).** NanoDet + recortes + imagen reducida tardan ~110 ms en el PC, el triple que la CNN sola, así que no pueden frenar el fotograma.
-	- El hilo de análisis le da un fotograma cuando está libre y recoge el resultado cuando acaba. La búsqueda va a su ritmo, sin esperar a nadie.
+	- **Primera versión: NanoDet-Plus de opencv_zoo** para los vehículos, y la CNN en el recorte ampliado ×1,5 de cada uno, más el fotograma entero a 320 px. Tapaba el 94,3 % con 0,035 FP/imagen. Pero en el POCO cada búsqueda tardaba **450–500 ms**: NanoDet (entrada fija de 416×416) costaba más que la CNN, y luego estaban los recortes.
+	- **Ahora (v3): la CNN tiene una cabeza de vehículos** (`car_heatmap`, `car_size`, `car_offset`, sobre el paso 16 de la pirámide), así que **una sola pasada** da vehículos y matrículas. En el PC son 43 ms, frente a 141 de NanoDet + recortes.
+		- Se entrenó partiendo de la v2, con los vehículos que NanoDet etiquetó en UC3M-LP (el "profesor", `lab/train/label_uc3m_vehicles.py`). Más 204 vehículos inferidos alrededor de matrículas que NanoDet no veía dentro de ningún coche, las fotos de COCO con vehículos (sin aprender matrículas de ellas, porque no están anotadas) y los mismos negativos.
+		- **Medido** (`lab/eval/plate_cars_eval.py --single`, 640 px): con vehículo ≥ 0,3, el 92 % de las matrículas de UC3M-LP test caen dentro de un vehículo (NanoDet: 93 %). Tapa el 93,5 % (80 · 99 · 97 · 99 % por anchos) con 0,041 FP/imagen, y en COCO sin vehículos, 0,003.
+		- Respecto a NanoDet + recortes, perdía 0,8 puntos, casi todos en matrículas de < 40 px, por no tener los recortes ampliados. A cambio, una pasada 3 veces más rápida y una red menos en el móvil (la APK, 3,8 MB menos). NanoDet queda en `lab/models/`.
+		- **En el POCO (2026-12-03):** la búsqueda bajó de 450–500 ms a 140–165 ms. Pero veía peor matrículas pequeñas, como la de un coche de ~180 px de ancho. La cabeza da además cajas de vehículo algo cortas: a veces la matrícula se le salía.
+		- **Arreglo, con la misma red:**
+			- los vehículos estrechos (< `VEHICLE_CROP_MAX_WIDTH` = 300 px) se recortan con un 20 % de margen y se amplían ×1,5 para buscar sus matrículas, con umbral 0,45;
+			- "dentro del vehículo" se mira con su caja ampliada un 20 % (`VEHICLE_GATE_MARGIN`).
+		- **Medido:** tapa el **96,3 %** (90 · 99 · 98 · 99), más que NanoDet + recortes (94,3 %), con 0,063 FP/imagen en la calle (antes 0,041; con NanoDet, 0,035) y 0,003 en COCO. La búsqueda cuesta 36 + 18 ms en el PC, frente a ~100 con NanoDet.
+	- **Coches muy cercanos:** no se ven enteros, así que puede que no salgan como vehículo. Por eso una matrícula con puntuación ≥ 0,5 cuenta en cualquier sitio. El texto y los teclados no pasaban de 0,45.
+	- **Sin "zona probable" (quitada el 2026-12-03, con el usuario).** Se tapaba la franja de la matrícula de todo vehículo cercano en el que no se encontraba. En el móvil salía enorme (también en coches de lado, sin matrícula visible) y se deslizaba por la carrocería, que tiene poca textura para el flujo. En `lab/` no tapaba ninguna matrícula más. Lo que quería cubrir, una matrícula movida un momento, ya lo cubren el flujo y los fallos de búsqueda que aguanta cada track.
+	- **Umbral de una matrícula dentro de un vehículo: `PLATE_IN_CAR_THRESHOLD` = 0,4** (el de la CNN sola es 0,3). Los falsos positivos que quedaban en el móvil eran texto en coches cercanos. Con 0,4 bajaban a la mitad, perdiendo solo matrículas de < 40 px, que no se pueden leer.
+- **En un hilo aparte (`PlateWorker`).** Aun siendo una pasada, en el móvil tarda varias veces lo que en el PC, así que no puede frenar el fotograma.
+	- El hilo de análisis le da un fotograma cuando está libre y recoge el resultado cuando acaba. Nadie espera a nadie.
+	- **Descanso de `PLATE_SEARCH_REST` = 5 fotogramas entre búsquedas** (decidido con el usuario). Con NanoDet, buscando sin parar, el hilo ocupaba la CPU que necesitan las caras y la app bajaba a 10–12 fps en el POCO. Las matrículas importan menos que las caras: es razonable que se busquen menos.
 	- No se le da un fotograma nuevo mientras haya un resultado sin recoger, porque el gris del fotograma buscado (`searchedGray`) es el que sirve para traer ese resultado al presente.
 	- La copia del fotograma se hace **antes** de pixelar las caras, y solo vive en memoria (principio 4).
 - **Seguimiento con flujo óptico en cada fotograma (`PlateTracker` + `LkFlow`).** Las matrículas son rígidas, planas y con mucha textura, justo lo que necesita Lucas-Kanade (no como las caras con la NCC).
 	- Cada track sigue hasta `FLOW_MAX_POINTS` esquinas (`goodFeaturesToTrack`) dentro de su caja. Su caja se mueve con la mediana de sus desplazamientos y escala con la mediana de cómo cambian las distancias entre parejas de puntos (acotada a ×1,15 por fotograma).
 	- **Comprobación de ida y vuelta:** cada punto se sigue hacia delante y de vuelta, y si no vuelve a menos de 1,5 px de donde salió, se tira. Así se descartan los que se enganchan al fondo.
-	- **Una búsqueda llega con retraso:** es de un fotograma anterior. Sus cajas se traen hasta el actual con el mismo flujo, desde el gris de aquel fotograma. Después se asocian a los tracks por IoU (por separado matrículas y zonas).
+	- **Una búsqueda llega con retraso:** es de un fotograma anterior. Sus cajas se traen hasta el actual con el mismo flujo, desde el gris de aquel fotograma. Después se asocian a los tracks por IoU.
 	- **Fail-closed:**
 		- sin flujo, la máscara se queda y crece un 10 % por fotograma (hasta +60 %), y el track se borra tras 15 fotogramas;
 		- si una búsqueda no vuelve a encontrar una matrícula, el track aguanta 2 búsquedas más;
 		- si una detección no se puede traer al presente, se tapa con un 30 % de margen extra.
 	- Las matrículas nunca pasan a `VISIBLE`.
-- **Latencia:** una matrícula que entra en plano se tapa cuando acaba la primera búsqueda que la ve, es decir, en uno o dos ciclos de búsqueda. Antes era la contrapartida de buscar cada 5 fotogramas; ahora el ritmo lo marca la velocidad del hilo.
+- **Latencia:** una matrícula que entra en plano se tapa cuando acaba la primera búsqueda que la ve: en el peor caso, una búsqueda entera más el descanso (5 fotogramas) más la búsqueda que la encuentra. Es la contrapartida de no buscar en cada fotograma.
 - **Fail-closed:** si una búsqueda falla (por ejemplo, una salida de la red con forma inesperada), el `Pipeline` no pinta fotogramas hasta que otra búsqueda vaya bien.
-- **Si falta el modelo de la CNN** (`assets/models/plate_cnn.onnx` no va en git), la app arranca solo con caras y avisa con un toast.
+- **Si falta el modelo de la CNN** (`assets/models/plate_cnn.onnx` no va en git), o es uno sin cabeza de vehículos (la v2), la app arranca solo con caras y avisa con un toast.
 - **En "Depuración":**
-	- recuadros magenta (matrículas, "sin flujo n" si se ha perdido), amarillos (zonas) y azules (vehículos de la última búsqueda, donde estaban en su fotograma);
+	- recuadros magenta (matrículas, "sin flujo n" si se ha perdido) y azules (vehículos de la cabeza de vehículos en la última búsqueda, donde estaban en su fotograma);
 	- botón "Matrículas: sí/no";
 	- la etapa "mat" mide lo que cuesta en el hilo de análisis (gris + flujo + asociación), y la línea de matrículas, lo que tardó la última búsqueda en su hilo.
 
@@ -305,11 +316,14 @@ hilo de búsqueda (PlateWorker), lo más rápido que puede (~100 ms en el PC):
 lab/anon/      config.py  boxes.py  pixelate.py  haar.py  nms.py  ncc.py  orb_homography.py
                filters.py  threshold.py  morphology.py  components.py  plates.py  hog.py  centernet.py
                nanodet.py  plate_search.py  …  (primitivas propias)
-lab/train/     prepare_uc3m_lp.py (zip de UC3M-LP → data/uc3m-lp/)  prepare_coco_negatives.py (COCO → data/coco-neg/)
-               train_plate_svm.py  plate_cnn.py (PyTorch)  train_face_svm.py
+lab/train/     prepare_uc3m_lp.py (zip de UC3M-LP → data/uc3m-lp/)
+               prepare_coco_negatives.py (COCO → data/coco-neg/ sin vehículos y data/coco-cars/ con ellos)
+               label_uc3m_vehicles.py (NanoDet etiqueta los vehículos de UC3M-LP)
+               train_plate_svm.py  plate_cnn.py (PyTorch: matrículas + vehículos)  train_face_svm.py
 lab/eval/      plate_recall.py (recall de las candidatas a matrícula), plate_detect.py (HOG+SVM en test),
                plate_cnn_eval.py (CNN en test, con OpenCV DNN como la app),
-               plate_cars_eval.py (vehículos → matrículas, como la app, frente a la CNN sola)
+               plate_cars_eval.py (vehículos → matrículas: con NanoDet y con una sola red, como la app)
+lab/models/    nanodet.onnx + su licencia (de opencv_zoo, en git): el profesor de la cabeza de vehículos
 lab/export/    export_models.py  export_plate_cnn.py (→ ONNX, comprobando que OpenCV DNN = PyTorch)
 lab/explore/   yunet_webcam.py y otros scripts sueltos para probar ideas
 lab/tests/     tests con imágenes sintéticas
@@ -335,13 +349,14 @@ lab/tests/     tests con imágenes sintéticas
 - `HOGDescriptor.setSVMDetector` espera exactamente `[w…, b]`, y marca una ventana si `w·x + b ≥ hitThreshold`.
 - Un test comprueba que una misma ventana obtiene la misma puntuación con NumPy y con `cv2.HOGDescriptor`.
 
-**`plate_cnn.onnx`** (la CNN de matrículas, §3.7; opset 17, exportada con el exportador clásico de PyTorch):
+**`plate_cnn.onnx`** (la CNN de matrículas y vehículos, §3.7; opset 17, exportada con el exportador clásico de PyTorch):
 - Entrada `image`: 1 × 3 × alto × ancho, RGB en 0–255 (float). Alto y ancho, libres pero múltiplos de 32.
-- Salidas, en una rejilla de paso 8 (`PLATE_CNN_STRIDE`):
+- Salidas de matrículas, en una rejilla de paso 8 (`PLATE_CNN_STRIDE`):
 	- `heatmap` (1 × 1 × h × w): probabilidad de que el centro de una matrícula caiga en esa celda;
 	- `size` (1 × 2 × h × w): log del ancho y del alto, en celdas;
 	- `offset` (1 × 2 × h × w): posición del centro dentro de la celda.
-- Caja = centro (celda + offset) · 8, lados exp(size) · 8. Se decodifica igual en `lab/anon/centernet.py` y en `CenterNet.kt` (caso compartido en los tests).
+- Salidas de vehículos, iguales pero en una rejilla de paso 16 (`VEHICLE_CNN_STRIDE`): `car_heatmap`, `car_size` y `car_offset`. La v2 (solo matrículas) no las tiene, y la app la rechaza.
+- Caja = centro (celda + offset) · paso, lados exp(size) · paso. Se decodifica igual en `lab/anon/centernet.py` y en `CenterNet.kt` (caso compartido en los tests).
 - Al exportar se comprueba que OpenCV DNN da lo mismo que PyTorch, en apaisado y en vertical.
 
 ### Modelos de terceros (en git, en `assets/`)
@@ -349,9 +364,8 @@ lab/tests/     tests con imágenes sintéticas
 - `yunet.onnx`: `face_detection_yunet_2023mar.onnx` de opencv_zoo, con licencia MIT (en `yunet_LICENSE.txt`).
 	- 232 589 bytes; sha256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`.
 	- `lab/` usa este mismo fichero (`config.YUNET_MODEL`).
-- `nanodet.onnx`: `object_detection_nanodet_2022nov.onnx` de opencv_zoo (NanoDet-Plus-m-1.5x-416, entrenado con COCO), con licencia Apache 2.0 (en `nanodet_LICENSE.txt`). Se usa para buscar las matrículas solo dentro de vehículos (§3.7).
+- En `lab/models/` (no van en la app): `nanodet.onnx`, que es `object_detection_nanodet_2022nov.onnx` de opencv_zoo (NanoDet-Plus-m-1.5x-416, entrenado con COCO), con licencia Apache 2.0 (en `nanodet_LICENSE.txt`). Etiqueta los vehículos de UC3M-LP para entrenar la cabeza de vehículos de la CNN (§3.7).
 	- 3 800 954 bytes; sha256 `4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186` (el del puntero de Git LFS de opencv_zoo).
-	- `lab/` usa este mismo fichero (`config.NANODET_MODEL`).
 - `cascades/*.xml`: las cascadas Haar de OpenCV, copiadas de `opencv-python` 4.14 (`cv2.data.haarcascades`). Licencia Intel (tipo BSD), dentro del propio XML. `lab/` usa estos mismos ficheros (`config.HAAR_FRONTAL` y `config.HAAR_PROFILE`).
 	- `haarcascade_frontalface_default.xml`: 930 127 bytes; sha256 `0f7d4527844eb514d4a4948e822da90fbb16a34a0bbbbc6adc6498747a5aafb0`.
 	- `haarcascade_profileface.xml`: 828 514 bytes; sha256 `b39a4a3be45539db146a7fc1d3e761a292c196eb88421185e6a615b3055e612d`.
@@ -375,7 +389,7 @@ lab/tests/     tests con imágenes sintéticas
 | R5 | Un umbral bajo pixela cosas que no son caras | Es aceptable por el principio 2. Se ajusta a ojo con el interruptor del umbral en el overlay de depuración. |
 | R6 | Nuestro HOG en NumPy ≠ `cv2.HOGDescriptor` (orden de bloques, ventana gaussiana, interpolación) | Test de equivalencia. **Plan B:** entrenar el SVM que se exporta con descriptores de `cv2.HOGDescriptor` y dejar el nuestro como ejercicio, con su diferencia medida. |
 | R7 | Matrículas pequeñas a la resolución de detección | La CNN mira el recorte de cada vehículo ampliado ×1,5: tapa el 93 % de las de < 40 px de ancho. A ese tamaño apenas se leen; si el coche se acerca, crecen. |
-| R12 | La búsqueda de matrículas (NanoDet + CNN, ~110 ms en el PC) es lenta en el móvil | Va en su propio hilo y no frena el fotograma. Entre búsquedas, el flujo óptico mueve las máscaras. Cuanto más lenta, más tarda en taparse una matrícula que entra en plano. Si pesa demasiado: recortes más pequeños (`PLATE_CROP_MAX_SIDE`) o NanoDet en cada 2 búsquedas, siguiendo los vehículos con el flujo. |
+| R12 | La búsqueda de matrículas es lenta en el móvil (con NanoDet + recortes, 450–500 ms) | Una sola red para vehículos y matrículas (~45 ms en el PC). Va en su propio hilo, con descanso entre búsquedas, y no frena el fotograma. Entre búsquedas, el flujo óptico mueve las máscaras. Cuanto más lenta, más tarda en taparse una matrícula que entra en plano. Lo siguiente: cuantizar a int8 o usar el acelerador del móvil (al final). |
 | R13 | El flujo óptico se engancha al fondo (una máscara "fantasma" que se queda donde no hay nada) | Comprobación de ida y vuelta por punto, mediana de desplazamientos, y cada búsqueda corrige o borra los tracks (2 búsquedas sin encontrarla). |
 | R8 | La homografía supone una escena plana o que la cámara solo gira | El NCC corrige en una ventana de 2×. |
 | R9 | Salto de identidad del tracker estando en `VISIBLE` | Si se solapa con otro track, vuelve a `ANON` (§2). |

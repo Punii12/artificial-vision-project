@@ -497,12 +497,73 @@ Decidido con el usuario: NanoDet (opencv_zoo) para los vehículos, y zona probab
 	- en el `Pipeline`, sustituyen a la CNN cada 5 fotogramas.
 	- *Tests:* `NanoDetTest` (5), `PlateSearchTest` (6), `PlateTrackerTest` (10; flujos falsos: traslación, escala, flujo perdido, un punto rebelde, búsqueda atrasada…). 75 en total.
 	- En "Depuración": vehículos en azul, zonas en amarillo, "sin flujo n" en las matrículas que lo pierden, y lo que tarda cada búsqueda.
-- [ ] [and] **Probar en el POCO:**
-	- falsos positivos con pantalla, teclado y libros;
-	- coches aparcados, con el móvil quieto y moviéndolo;
-	- coches en marcha;
-	- fps, la etapa "mat" (lo que cuesta en el hilo de análisis) y "búsqueda … ms" (en su hilo).
-	- Si la búsqueda tarda mucho, ver R12 en `ARCHITECTURE.md`.
+- [x] [and] Primera prueba en el POCO (2026-12-03):
+	- **Detecta mucho mejor.** En la habitación, sin coches, no sale ninguna matrícula, ni enfocando texto. NanoDet solo vio un "autobús" en la ventana.
+	- **Los M# falsos solo salen en coches cercanos con texto.**
+	- **Las zonas (Z#) molestaban mucho:** enormes, también en coches de lado, y deslizándose por la carrocería.
+	- **Baja a 10–12 fps:** el hilo de búsqueda no paraba y ocupaba la CPU de las caras.
+- [x] **Quitadas las zonas probables** (decidido con el usuario). En `lab/` no tapaban ninguna matrícula más. Fuera `CAR_ZONE_*`, `PLATE_ZONE_*` y `PlateKind`.
+- [x] **Una búsqueda de matrículas como mucho cada `PLATE_SEARCH_EVERY` = 5 fotogramas** (decidido con el usuario: las matrículas importan menos que las caras). Si la búsqueda tarda más de 5 fotogramas, este límite no cambia nada y habrá que bajar su coste (R12).
+- [x] **Umbral de la CNN dentro de vehículos: 0,3 → 0,4** (`PLATE_IN_CAR_THRESHOLD`; el de la CNN sola sigue en 0,3). Medido sin zonas y con recortes ≤ 384 px:
+
+	| Umbral | UC3M-LP test: tapadas (<40 · 40–60 · 60–100 · ≥100 px) | FP/imagen en la calle | FP/imagen en COCO |
+	|---|---|---|---|
+	| 0,3 | 96,7 % (93 · 98 · 98 · 99) | 0,091 | 0,002 |
+	| 0,35 | 96,3 % (91 · 98 · 98 · 99) | 0,063 | 0,002 |
+	| **0,4** | **95,9 % (90 · 98 · 98 · 99)** | **0,046** | 0,002 |
+	| 0,5 | 94,3 % (85 · 96 · 97 · 99) | 0,030 | 0,002 |
+
+	- Con 0,4, la mitad de FP. Solo se pierden matrículas de < 40 px, ilegibles; con 0,5 ya se escapan legibles.
+- [x] [and] Segunda prueba en el POCO (2026-12-03): "det" ~60 ms y **búsqueda 450–500 ms**, así que el límite de una búsqueda cada 5 fotogramas no llegaba a actuar. Siguen saliendo varios falsos positivos, y NanoDet ve muchos "coches" que no lo son.
+- [x] **Vehículo 0,2 → 0,3, como mucho 6 recortes, y 5 fotogramas de descanso entre búsquedas** (`PLATE_SEARCH_REST`, en vez de "una cada 5").
+	- Barrido en UC3M-LP test, con la matrícula a 0,4: con 0,3, FP 0,046 → 0,035 y recortes 4,9 → 2,9 por imagen, perdiendo solo < 40 px (95,9 → 94,5 %). Con 0,35 o más, se pierden legibles sin ganar FP.
+	- Subir la imagen entera a 0,6 quitaba FP (0,035 → 0,020), pero dejaba escapar el 6 % de las matrículas ≥ 100 px. No se hace.
+- [x] [lab] **Una sola red para vehículos y matrículas (v3)**, decidido con el usuario: NanoDet sale del móvil y se queda en `lab/` como profesor.
+	- `train/prepare_coco_negatives.py` guarda también las fotos de COCO con vehículos y sus cajas: 660 para entrenar y 116 para test, en `data/coco-cars/`. Fuera las que tienen regiones "crowd".
+	- `train/label_uc3m_vehicles.py`: NanoDet (≥ 0,3) etiqueta los vehículos de UC3M-LP, 6235 en 1975 fotos. Para cada matrícula que no cae dentro de ninguno, se infiere un vehículo a su alrededor (204) con las proporciones medianas: la matrícula es el 21 % del ancho y el 9 % del alto, y su centro está a media anchura y al 69 % de la altura.
+	- `train/plate_cnn.py`:
+		- cabeza de vehículos (heatmap, size, offset) sobre el paso 16;
+		- las matrículas de COCO no cuentan, porque no están anotadas (`focal_loss` con `valid` por imagen);
+		- los vehículos se recortan con el recorte de entrenamiento y cuentan si queda ≥ 30 % a la vista;
+		- `--init` (parte de otra red) y `--no-vehicles` (la v2).
+	- Entrenada 30 épocas desde la v2 (~2 min/época): la mejor validación es la de la época 29. Exportada con 6 salidas, y OpenCV = PyTorch (7e-6).
+	- Medida con `eval/plate_cars_eval.py --single`:
+
+		| | Tapadas (<40 · 40–60 · 60–100 · ≥100 px) | FP calle | FP COCO | Matrículas dentro de un vehículo | PC |
+		|---|---|---|---|---|---|
+		| NanoDet ≥ 0,3 + recortes (v2) | 94,3 % (83 · 97 · 99 · 99) | 0,035 | 0,002 | 93 % | 141 ms |
+		| Una red, vehículo ≥ 0,2 | 93,7 % (81 · 99 · 97 · 99) | 0,041 | 0,003 | 96 % | 43 ms |
+		| **Una red, vehículo ≥ 0,3** | **93,5 % (80 · 99 · 97 · 99)** | **0,041** | **0,003** | **92 %** | **43 ms** |
+		| Una red, vehículo ≥ 0,4 | 92,3 % (77 · 98 · 97 · 97) | 0,041 | 0,002 | 85 % | 43 ms |
+
+	- **3 veces más rápida, perdiendo 0,8 puntos en matrículas ilegibles** (las de < 40 px, que se beneficiaban de los recortes ampliados). Vehículo a 0,3: en COCO sin vehículos ve 0,3 "vehículos" falsos por foto (con 0,2, 0,9).
+	- La v2 queda en `models/plate_cnn_v2.*`. `nanodet.onnx` se mueve a `lab/models/`.
+	- *Tests:* `test_plate_cnn.py` (+5), `test_coco_negatives.py` (+1), `test_plate_search.py` (caso compartido de una sola red).
+- [x] [and] La app pasa a la v3:
+	- `PlateDetector` lee las 6 salidas y rechaza un modelo sin vehículos;
+	- `PlateFinder` hace una pasada y `PlateSearch.combineSingle` combina;
+	- fuera `CarDetector`, `NanoDet` y su test;
+	- en `Config.kt` entran `VEHICLE_CNN_STRIDE` y `VEHICLE_HEAD_THRESHOLD` = 0,3, y salen los de NanoDet y los recortes.
+	- La APK pasa de 38,9 a 35,8 MB. 68 tests.
+- [x] [and] Tercera prueba en el POCO, con la v3 (2026-12-03): **búsqueda 140–165 ms** (antes 450–500), pero la app sigue a ~14 fps porque YuNet ("det") tarda ~60 ms. **Detecta peor coches y matrículas:**
+	- no ve la matrícula de un coche de ~180 px de ancho, fotografiado de la pantalla del portátil;
+	- las cajas de vehículo cubren solo parte del coche;
+	- sale una caja de vehículo enorme y falsa (0,32).
+- [x] **Recortes de los vehículos estrechos y caja ampliada para "dentro"**, con la misma red (sin reentrenar). Barrido en UC3M-LP test (vehículo 0,3, matrícula 0,4):
+
+	| | Tapadas (<40 · 40–60 · 60–100 · ≥100 px) | FP calle | FP COCO | PC extra |
+	|---|---|---|---|---|
+	| v3 tal cual | 93,5 % (80 · 99 · 97 · 99) | 0,041 | 0,003 | — |
+	| + caja del vehículo ampliada 20 % | 93,7 % (81 · 99 · 97 · 99) | 0,051 | 0,003 | 0 |
+	| + recortes ×1,5 de vehículos < 300 px (umbral 0,4) | 96,3 % (90 · 99 · 98 · 99) | 0,071 | 0,003 | +17 ms |
+	| **ídem con umbral 0,45 en los recortes** | **96,3 % (90 · 99 · 98 · 99)** | **0,063** | **0,003** | **+17 ms** |
+	| + recortes de todos los vehículos | 96,5 % (90 · 99 · 99 · 99) | 0,076 | 0,003 | +31 ms |
+
+	- Tapa más que NanoDet + recortes (94,3 %), a la mitad de coste. Los FP en coches suben de 0,041 a 0,063; fuera de los coches, igual.
+	- Umbral más alto en los recortes (0,5 o más) pierde matrículas pequeñas más deprisa que FP.
+	- `VEHICLE_GATE_MARGIN`, `VEHICLE_CROP_MAX_WIDTH`, `VEHICLE_CROP_MARGIN` y `VEHICLE_CROP_THRESHOLD`, en los dos lados. *Tests:* casos compartidos de `small_vehicle_crops` y de `combine_single` con recortes. 71 tests en la app.
+- [ ] [and] **Probar en el POCO** la v3 con recortes: matrículas de coches pequeños o lejanos, búsqueda (estimada ~200 ms), fps; mejor con coches de verdad que con fotos en una pantalla.
+- [ ] **fps:** el cuello de botella ya es YuNet (~60 ms de "det"). Opciones: detección a 480 px, o caras cada N fotogramas + flujo óptico (como las matrículas).
 - [ ] [lab] (Opcional) Lucas-Kanade en NumPy, frente a `cv2.calcOpticalFlowPyrLK`, como miniproyecto (tema 6).
 
 ---

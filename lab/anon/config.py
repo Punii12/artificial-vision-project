@@ -12,7 +12,7 @@ DATA_DIR = REPO_ROOT / "data"        # vídeos e imágenes reales: fuera de git
 MODELS_DIR = REPO_ROOT / "models"    # modelos entrenados por nosotros: fuera de git
 ASSETS_DIR = REPO_ROOT / "android" / "app" / "src" / "main" / "assets"
 YUNET_MODEL = ASSETS_DIR / "yunet.onnx"   # el mismo fichero que usa la app
-NANODET_MODEL = ASSETS_DIR / "nanodet.onnx"   # vehículos (opencv_zoo, Apache 2.0); el mismo que la app
+NANODET_MODEL = REPO_ROOT / "lab" / "models" / "nanodet.onnx"   # vehículos (opencv_zoo, Apache 2.0): el profesor
 CASCADES_DIR = ASSETS_DIR / "cascades"     # cascadas Haar de OpenCV (las mismas que usa la app)
 HAAR_FRONTAL = CASCADES_DIR / "haarcascade_frontalface_default.xml"
 HAAR_PROFILE = CASCADES_DIR / "haarcascade_profileface.xml"
@@ -66,27 +66,42 @@ PLATE_CNN_THRESHOLD = 0.3                    # pico mínimo del heatmap para ace
 # --- Matrículas dentro de vehículos (rama matriculas-coches, 2026-12-03) ---
 # Medido con lab/eval/plate_cars_eval.py en UC3M-LP test y en los negativos de COCO.
 NANODET_SIDE = 416                           # entrada de NanoDet (fija dentro del ONNX)
-CAR_SCORE_THRESHOLD = 0.2                    # vehículos en los que se buscan matrículas (98 % las contiene)
+CAR_SCORE_THRESHOLD = 0.3                    # vehículos en los que se buscan matrículas. 0,2 → 0,3: FP 0,046 →
+                                             # 0,035/imagen, recortes 4,9 → 2,9/imagen; solo pierde < 40 px
 CAR_NMS_IOU = 0.5
 PLATE_CROP_MARGIN = 0.1                      # el recorte del vehículo se amplía esto por lado
 PLATE_CROP_UPSCALE = 1.5                     # y se amplía ×1,5 (las matrículas lejanas pasan de 83 % a 94 %)
 PLATE_CROP_MAX_SIDE = 384                    # sin pasar de este lado largo (640 → 384: recortes 60 → 36 ms, −0,5 %)
 PLATE_CROP_MIN_SIDE = 16                     # vehículos más pequeños: su matrícula no se lee
+PLATE_MAX_CROPS = 6                          # como mucho, los recortes de los 6 vehículos más seguros (escenas llenas)
 PLATE_FULL_LONG_SIDE = 320                   # además, la imagen entera a 320 px…
 PLATE_FULL_THRESHOLD = 0.5                   # …aceptando solo lo muy seguro: coches tan cerca que NanoDet no ve
 PLATE_MERGE_NMS_IOU = 0.3                    # una misma matrícula hallada en el recorte y en la imagen entera
 PLATE_IN_CAR_FRACTION = 0.9                  # una matrícula "está en" un vehículo si el 90 % de ella cae dentro
-CAR_ZONE_THRESHOLD = 0.3                     # zona probable (fail-closed) solo en vehículos seguros…
-CAR_ZONE_MIN_WIDTH = 200                     # …y cercanos (px de ancho a 640), si no se les ha hallado matrícula
-PLATE_ZONE_X0 = 0.05                         # la zona, relativa a la caja del vehículo: donde caen el 90 % de
-PLATE_ZONE_Y0 = 0.35                         # las matrículas de UC3M-LP (centro x 0,18–0,86, y 0,42–0,88)
-PLATE_ZONE_X1 = 0.95
-PLATE_ZONE_Y1 = 0.97
+PLATE_IN_CAR_THRESHOLD = 0.4                 # la CNN en el recorte de un vehículo. 0,3 → 0,4: FP en coches con texto
+                                             # 0,091 → 0,046/imagen; solo se pierden matrículas < 40 px (93 → 90 %)
+
+# --- Cabeza de vehículos de la CNN de matrículas (una sola red para vehículos y matrículas) ---
+VEHICLE_TEACHER_THRESHOLD = 0.3              # NanoDet etiqueta los vehículos de UC3M-LP con esta puntuación
+VEHICLE_FROM_PLATE_W = 0.21                  # vehículo inferido de una matrícula sin vehículo: la matrícula mide
+VEHICLE_FROM_PLATE_H = 0.09                  # esto de su ancho y de su alto (medianas en UC3M-LP)…
+VEHICLE_FROM_PLATE_CY = 0.69                 # …y su centro está a esta altura del vehículo (y a media anchura)
+VEHICLE_CNN_STRIDE = 16                      # la cabeza de vehículos va sobre el paso 16 (son grandes)
+VEHICLE_HEAD_THRESHOLD = 0.3                 # vehículos de esa cabeza que cuentan: el 92 % de las matrículas de
+                                             # UC3M-LP test caen dentro de uno (NanoDet ≥ 0,3: 93 %)
+VEHICLE_GATE_MARGIN = 0.2                    # sus cajas se quedan cortas: "dentro" se mira con la caja ampliada
+VEHICLE_CROP_MAX_WIDTH = 300                 # los vehículos más estrechos (px a 640) se recortan y amplían ×1,5: sus
+                                             # matrículas pequeñas pasan de 80 a 90 % tapadas, por ~17 ms en el PC
+VEHICLE_CROP_MARGIN = 0.2                    # el recorte, con este margen por lado (la caja se queda corta)
+VEHICLE_CROP_THRESHOLD = 0.45                # umbral de la matrícula en esos recortes (ampliada, puntúa más)
+VEHICLE_MIN_VISIBLE = 0.3                    # al recortar, un vehículo con menos de esto a la vista no cuenta
+VEHICLE_COCO_PER_EPOCH = 400                 # fotos de COCO con vehículos por época (distintas cada vez)
 
 # --- Negativos de la CNN: fotos sin vehículos de COCO val2017 (lab/train/prepare_coco_negatives.py) ---
 # Sin ellos, la red daba falsos positivos sin parar con texto y teclados (UC3M-LP solo tiene calles con coches).
 COCO_NEG_DIR = DATA_DIR / "coco-neg"         # fotos + negatives.json (fuera de git: tienen caras reales)
 COCO_NEG_TEST_FRACTION = 0.15                # parte que se aparta para medir los falsos positivos
+COCO_CARS_DIR = DATA_DIR / "coco-cars"       # fotos de COCO con vehículos + vehicles.json (cajas)
 PLATE_CNN_NEG_RATIO = 0.33                   # negativos por cada foto de UC3M-LP, en cada época (distintos)
 PLATE_CNN_NEG_TEXT_WEIGHT = 3.0              # las fotos con texto probable (teclados, pantallas…) salen 3× más
 

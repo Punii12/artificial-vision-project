@@ -8,20 +8,26 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// Kotlin puro: se testea con JUnit en el PC. Gemelo de lab/anon/plate_search.py (mismos casos de test).
+// Kotlin puro: se testea con JUnit en el PC. Gemelo de lab/anon/plate_search.py (combine, combine_single;
+// mismos casos de test).
 
-/** Lo que se tapa por una matrícula: una matrícula hallada, o la zona probable de un vehículo sin ella. */
-enum class PlateKind { PLATE, ZONE }
+/** Un vehículo hallado por la cabeza de vehículos de la CNN de matrículas. No se tapa: solo dice dónde buscar. */
+data class Vehicle(val box: Box, val score: Float)
 
-/** Una matrícula (o zona) hallada en un fotograma, en sus coordenadas. */
-data class PlateHit(val box: Box, val score: Float, val kind: PlateKind)
+/** Una matrícula hallada en un fotograma, en sus coordenadas. */
+data class PlateHit(val box: Box, val score: Float)
 
 /**
- * Dónde buscar matrículas y qué tapar, a partir de los vehículos (ARCHITECTURE §3.7):
- * 1. la CNN en el recorte de cada vehículo (ampliado y reescalado), quedándose con lo que cae dentro de alguno;
- * 2. la CNN en la imagen entera reducida, solo con puntuación alta (coches tan cerca que NanoDet no los ve);
- * 3. NMS entre ambas;
- * 4. zona probable en los vehículos seguros y cercanos sin matrícula (fail-closed).
+ * Qué matrículas tapar, a partir de los vehículos (ARCHITECTURE §3.7). La CNN da vehículos y matrículas en una
+ * pasada sobre el fotograma; después, en el recorte ampliado de cada vehículo estrecho (smallVehicleCrops), busca
+ * sus matrículas pequeñas. Una matrícula cuenta:
+ * - si cae dentro de un vehículo (≥ PLATE_IN_CAR_FRACTION de su área, con la caja del vehículo ampliada
+ *   VEHICLE_GATE_MARGIN) y pasa PLATE_IN_CAR_THRESHOLD (VEHICLE_CROP_THRESHOLD si sale de un recorte);
+ * - o en cualquier sitio si pasa PLATE_FULL_THRESHOLD (coches tan cercanos que no se ven enteros).
+ * Si la misma matrícula sale dos veces, se queda una (NMS).
+ *
+ * Hubo una "zona probable" (tapar la franja de la matrícula de un vehículo cercano sin matrícula encontrada):
+ * se quitó el 2026-12-03, porque en el móvil salía enorme y molesta, y en lab/ no tapaba ninguna matrícula más.
  */
 object PlateSearch {
 
@@ -32,8 +38,8 @@ object PlateSearch {
         return if (ix > 0f && iy > 0f) ix * iy / (inner.w * inner.h) else 0f
     }
 
-    /** Píxeles que se recortan para un vehículo (su caja ampliada, dentro de la imagen), o null. */
-    fun carCrop(car: Box, frameW: Int, frameH: Int, margin: Float = Config.PLATE_CROP_MARGIN): IntRect? =
+    /** Píxeles que se recortan para un vehículo (su caja ampliada `margin`, dentro de la imagen), o null. */
+    fun carCrop(car: Box, frameW: Int, frameH: Int, margin: Float = Config.VEHICLE_CROP_MARGIN): IntRect? =
         car.expanded(margin).toPixelRect(frameW, frameH)
 
     /** Factor con el que se reescala un recorte de w×h antes de la CNN. */
@@ -52,32 +58,37 @@ object PlateSearch {
         return Box(rect.left + box.x / sx, rect.top + box.y / sy, box.w / sx, box.h / sy)
     }
 
-    /** La franja del vehículo donde suele estar la matrícula. */
-    fun plateZone(car: Box): Box = Box(
-        car.x + Config.PLATE_ZONE_X0 * car.w,
-        car.y + Config.PLATE_ZONE_Y0 * car.h,
-        (Config.PLATE_ZONE_X1 - Config.PLATE_ZONE_X0) * car.w,
-        (Config.PLATE_ZONE_Y1 - Config.PLATE_ZONE_Y0) * car.h,
-    )
+    /**
+     * Recortes (rectángulo y tamaño reescalado) de los vehículos estrechos (< VEHICLE_CROP_MAX_WIDTH), de los
+     * PLATE_MAX_CROPS primeros de `cars` (vienen de más a menos seguros).
+     */
+    fun smallVehicleCrops(cars: List<Vehicle>, frameW: Int, frameH: Int): List<Pair<IntRect, IntSize>> =
+        cars.take(Config.PLATE_MAX_CROPS).filter { it.box.w < Config.VEHICLE_CROP_MAX_WIDTH }.mapNotNull { car ->
+            val rect = carCrop(car.box, frameW, frameH) ?: return@mapNotNull null
+            cropSize(rect, cropScale(rect.width, rect.height))?.let { Pair(rect, it) }
+        }
 
     /**
-     * Matrículas y zonas que tapar. `cars`: vehículos (ya ≥ CAR_SCORE_THRESHOLD); `cropPlates`: matrículas de
-     * los recortes, en px del fotograma; `fullPlates`: las de la imagen entera. Puntuaciones ya ≥ el umbral
-     * de la CNN; aquí se aplican los demás.
+     * Una sola red: `cars` (los que cuentan, ≥ VEHICLE_HEAD_THRESHOLD) y `plates` (≥ el menor de los dos umbrales
+     * de matrícula) salen de la pasada sobre el fotograma; `cropPlates`, de los recortes de los vehículos
+     * estrechos, ya en px del fotograma.
      */
-    fun combine(cars: List<Vehicle>, cropPlates: List<Detection>, fullPlates: List<Detection>): List<PlateHit> {
-        val candidates = cropPlates.filter { p -> inSomeCar(p.box, cars) } +
-            fullPlates.filter { it.score >= Config.PLATE_FULL_THRESHOLD }
-        val plates = nms(candidates.map { it.box }, candidates.map { it.score }, Config.PLATE_MERGE_NMS_IOU)
-            .map { PlateHit(candidates[it].box, candidates[it].score, PlateKind.PLATE) }
-        val zones = cars.filter { car ->
-            car.score >= Config.CAR_ZONE_THRESHOLD && car.box.w >= Config.CAR_ZONE_MIN_WIDTH &&
-                plates.none { insideFraction(it.box, car.box) >= Config.PLATE_IN_CAR_FRACTION }
-        }.map { PlateHit(plateZone(it.box), it.score, PlateKind.ZONE) }
-        return plates + zones
+    fun combineSingle(cars: List<Vehicle>, plates: List<Detection>, cropPlates: List<Detection> = emptyList()): List<PlateHit> {
+        val inCar = plates.filter { it.score >= Config.PLATE_IN_CAR_THRESHOLD } +
+            cropPlates.filter { it.score >= Config.VEHICLE_CROP_THRESHOLD }
+        return combine(cars, inCar, plates, Config.VEHICLE_GATE_MARGIN)
     }
 
-    private fun inSomeCar(box: Box, cars: List<Vehicle>) = cars.any {
-        it.score >= Config.CAR_SCORE_THRESHOLD && insideFraction(box, it.box) >= Config.PLATE_IN_CAR_FRACTION
+    /**
+     * Matrículas que tapar. `cars`: los vehículos que cuentan (ya filtrados por su umbral); `inCar`: candidatas que
+     * valen si caen dentro de un vehículo (con su caja ampliada `gateMargin`); `anywhere`: candidatas que valen en
+     * cualquier sitio con PLATE_FULL_THRESHOLD.
+     */
+    fun combine(cars: List<Vehicle>, inCar: List<Detection>, anywhere: List<Detection>, gateMargin: Float = 0f): List<PlateHit> {
+        val gates = cars.map { it.box.expanded(gateMargin) }
+        val candidates = inCar.filter { p -> gates.any { insideFraction(p.box, it) >= Config.PLATE_IN_CAR_FRACTION } } +
+            anywhere.filter { it.score >= Config.PLATE_FULL_THRESHOLD }
+        return nms(candidates.map { it.box }, candidates.map { it.score }, Config.PLATE_MERGE_NMS_IOU)
+            .map { PlateHit(candidates[it].box, candidates[it].score) }
     }
 }

@@ -7,8 +7,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Busca matrículas (PlateFinder) en un hilo aparte, para que el fotograma no tenga que esperar a NanoDet y la
- * CNN (~100 ms en el PC, más en el móvil). Mientras tanto, PlateTracker mueve las máscaras con el flujo óptico.
+ * Busca matrículas (PlateFinder) en un hilo aparte, para que el fotograma no tenga que esperar a la CNN
+ * (~45 ms en el PC, varias veces más en el móvil). Mientras tanto, PlateTracker mueve las máscaras con el flujo óptico.
  *
  * Se usa desde el hilo de análisis, en cada fotograma:
  * 1. `poll()`: el resultado de la última búsqueda, una sola vez, o null si aún no ha acabado;

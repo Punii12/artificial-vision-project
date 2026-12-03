@@ -1,5 +1,6 @@
 """NanoDet (anon/nanodet.py): letterbox, rejilla y decodificación con salidas sintéticas, y el modelo real
-cargando con OpenCV DNN. El caso compartido está también en android/.../detect/NanoDetTest.kt."""
+cargando con OpenCV DNN. (Hubo un gemelo en la app, NanoDetTest.kt, con el caso compartido; salió al pasar a
+la cabeza de vehículos de la CNN.)"""
 
 import cv2
 import numpy as np
@@ -70,8 +71,7 @@ def test_solo_cuentan_las_clases_de_vehiculo():
     assert (score, clase) == (pytest.approx(0.4), 7)
 
 
-def test_caso_compartido_con_la_app():
-    # El mismo caso está en android/.../detect/NanoDetTest.kt.
+def test_caso_de_dos_vehiculos():
     levels = salidas_vacias()
     # Paso 8, fila 2, columna 3 → punto (27,5; 19,5); coche con 0,9; distancias 1, 2, 3 y 4 pasos.
     i = 2 * 52 + 3

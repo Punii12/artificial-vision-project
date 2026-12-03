@@ -22,9 +22,6 @@ enum class TrackState {
     /** Una matrícula (magenta), detectada o movida con el flujo óptico. */
     PLATE,
 
-    /** La zona probable de la matrícula de un vehículo cercano en el que no se ha encontrado (amarillo). */
-    PLATE_ZONE,
-
     /** Un vehículo de la última búsqueda (azul), donde estaba en el fotograma buscado. No se tapa. */
     CAR,
 }

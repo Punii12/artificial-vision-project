@@ -137,8 +137,8 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 - Los tests usan solo imágenes sintéticas.
 - Modelos de terceros incluidos, en `android/app/src/main/assets/`:
 	- **YuNet** (`face_detection_yunet_2023mar.onnx`, de [opencv_zoo](https://github.com/opencv/opencv_zoo), licencia MIT);
-	- **cascadas Haar** de OpenCV (`cascades/haarcascade_frontalface_default.xml` y `haarcascade_profileface.xml`, licencia Intel tipo BSD dentro del XML);
-	- **NanoDet-Plus** (`object_detection_nanodet_2022nov.onnx`, de [opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_nanodet), licencia Apache 2.0 en `nanodet_LICENSE.txt`), para encontrar los vehículos antes de buscar sus matrículas.
+	- **cascadas Haar** de OpenCV (`cascades/haarcascade_frontalface_default.xml` y `haarcascade_profileface.xml`, licencia Intel tipo BSD dentro del XML).
+- En `lab/models/`: **NanoDet-Plus** (`object_detection_nanodet_2022nov.onnx`, de [opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_nanodet), licencia Apache 2.0 en `nanodet_LICENSE.txt`). No va en la app: etiqueta los vehículos de UC3M-LP para entrenar la cabeza de vehículos de la CNN de matrículas.
 - `lab/tests/test_haar.py` tiene un test opcional con caras reales: pon imágenes en `data/caras/` (fuera de git) y comprobará que el Viola-Jones en NumPy da lo mismo que OpenCV.
 
 ### Dataset de matrículas: UC3M-LP
@@ -182,10 +182,13 @@ Además, necesita **negativos**, fotos sin matrículas, para no confundir el tex
 Con eso:
 
 ```powershell
-.venv\Scripts\python -I -X utf8 lab\train\plate_cnn.py           # entrena → models\plate_cnn.pt (~1 h en CPU; si se corta: --resume)
-.venv\Scripts\python -I -X utf8 lab\export\export_plate_cnn.py   # → models\plate_cnn.onnx, comprobando que OpenCV da lo mismo
-.venv\Scripts\python -I -X utf8 lab\eval\plate_cnn_eval.py       # mide la CNN en las fotos de test
-.venv\Scripts\python -I -X utf8 lab\eval\plate_cars_eval.py      # y como la usa la app: solo dentro de vehículos (NanoDet)
+.venv\Scripts\python -I -X utf8 lab\train\label_uc3m_vehicles.py   # NanoDet etiqueta los vehículos de UC3M-LP (~2 min)
+.venv\Scripts\python -I -X utf8 lab\train\plate_cnn.py              # entrena matrículas + vehículos → models\plate_cnn.pt
+                                                                  # (~2 min/época en CPU; si se corta: --resume)
+.venv\Scripts\python -I -X utf8 lab\export\export_plate_cnn.py      # → models\plate_cnn.onnx, comprobando que OpenCV da lo mismo
+.venv\Scripts\python -I -X utf8 lab\eval\plate_cars_eval.py --single models\plate_cnn.onnx   # como la usa la app, frente a NanoDet
 ```
+
+La red de la app (v3) se entrenó en dos pasos: primero solo matrículas (`--no-vehicles`, 40 épocas: la v2), y luego con vehículos partiendo de ella (`--epochs 30 --init models\plate_cnn_v2.pt`).
 
 Después, copia `models\plate_cnn.onnx` a `android\app\src\main\assets\models\` (fuera de git) y recompila. Sin ese fichero, la app funciona igual pero solo tapa caras, y lo avisa al abrirse.

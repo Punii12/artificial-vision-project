@@ -2,7 +2,6 @@ package dev.outis.track
 
 import dev.outis.Config
 import dev.outis.detect.PlateHit
-import dev.outis.detect.PlateKind
 import dev.outis.geom.Box
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,7 +30,7 @@ class PlateTrackerTest {
 
     private val lost = PointFlow { p -> FloatArray(p.size) { Float.NaN } }
 
-    private fun hit(box: Box, kind: PlateKind = PlateKind.PLATE) = PlateHit(box, 0.9f, kind)
+    private fun hit(box: Box) = PlateHit(box, 0.9f)
 
     private fun assertBox(expected: Box, actual: Box, tol: Float = 1e-3f) {
         assertEquals(expected.x, actual.x, tol)
@@ -135,11 +134,13 @@ class PlateTrackerTest {
     }
 
     @Test
-    fun `matriculas y zonas no se mezclan`() {
+    fun `dos matriculas, cada una con su track`() {
         val t = trackerWithPlate()
-        t.detected(listOf(hit(plate, PlateKind.ZONE)), translation(0f, 0f), grid, grid)
-        assertEquals(listOf(PlateKind.PLATE, PlateKind.ZONE), t.tracks.map { it.kind })
-        assertEquals(1, t.tracks[0].missedDetections)                          // la matrícula no se ha vuelto a ver
-        assertBox(plate, t.covers()[1])                                         // la zona, sin margen
+        val other = Box(400f, 300f, 60f, 15f)
+        t.detected(listOf(hit(other), hit(plate)), translation(0f, 0f), grid, grid)
+        assertEquals(2, t.tracks.size)
+        assertEquals(0, t.tracks[0].missedDetections)
+        assertBox(plate, t.tracks[0].box)
+        assertBox(other, t.tracks[1].box)
     }
 }

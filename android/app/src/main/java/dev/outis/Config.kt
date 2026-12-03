@@ -81,7 +81,7 @@ object Config {
     /** Paso de la rejilla de salida de la red (px). */
     const val PLATE_CNN_STRIDE = 8
 
-    /** Pico mínimo del heatmap para aceptar una matrícula dentro de un vehículo (lab/eval/plate_cars_eval.py). */
+    /** Pico mínimo del heatmap para aceptar una matrícula (calibrado con la CNN sola en lab/eval/plate_cnn_eval.py). */
     const val PLATE_CNN_THRESHOLD = 0.3f
 
     /** Como mucho, estas matrículas por imagen (las de más puntuación). */
@@ -90,60 +90,77 @@ object Config {
     /** Margen de la máscara de una matrícula, como ANON_MARGIN para las caras. */
     const val PLATE_ANON_MARGIN = 0.15f
 
-    // --- Matrículas dentro de vehículos (rama matriculas-coches; lab/anon/plate_search.py) ---
-    // Las matrículas se buscan en un hilo aparte (PlateWorker), sin frenar el fotograma.
+    // --- Matrículas dentro de vehículos (rama matriculas-coches; lab/anon/plate_search.py::combine_single) ---
+    // La CNN de matrículas tiene también una cabeza de vehículos: una sola pasada sobre el fotograma da los dos.
+    // Se busca en un hilo aparte (PlateWorker), sin frenar el fotograma.
 
-    /** NanoDet-Plus (opencv_zoo, Apache 2.0, en git como YuNet): vehículos de COCO. */
-    const val NANODET_ASSET = "nanodet.onnx"
-
-    /** Entrada de NanoDet (fija dentro del ONNX): el fotograma se reduce y se centra con bandas (letterbox). */
-    const val NANODET_SIDE = 416
-
-    /** Vehículos en los que se buscan matrículas. Con 0,2, el 98 % de las de UC3M-LP test caen dentro de uno. */
-    const val CAR_SCORE_THRESHOLD = 0.2f
-    const val CAR_NMS_IOU = 0.5f
-
-    /** El recorte de cada vehículo se amplía esto por lado… */
-    const val PLATE_CROP_MARGIN = 0.1f
-
-    /** …y se reescala ×1,5 antes de la CNN (las matrículas lejanas, < 40 px, pasan de 83 % a 94 % tapadas)… */
-    const val PLATE_CROP_UPSCALE = 1.5f
+    /** Paso de la rejilla de la cabeza de vehículos (px): los vehículos son grandes, basta con 16. */
+    const val VEHICLE_CNN_STRIDE = 16
 
     /**
-     * …sin pasar de este lado largo. Un coche grande tiene una matrícula grande: no hace falta verlo a 640.
-     * 640 → 384: los recortes, de 60 a 36 ms en el PC, tapando un 0,5 % menos (lab/eval/plate_cars_eval.py).
+     * Vehículos de esa cabeza que cuentan. Con 0,3, el 92 % de las matrículas de UC3M-LP test caen dentro de
+     * uno, como con NanoDet (93 %), que hacía falta aparte y tardaba 3 veces más (lab/eval/plate_cars_eval.py).
      */
+    const val VEHICLE_HEAD_THRESHOLD = 0.3f
+
+    /** Como mucho, estos vehículos por fotograma (los de más puntuación). */
+    const val VEHICLE_MAX_DETECTIONS = 20
+
+    /** Las cajas de esa cabeza se quedan algo cortas: "dentro del vehículo" se mira con la caja ampliada esto. */
+    const val VEHICLE_GATE_MARGIN = 0.2f
+
+    /**
+     * Los vehículos más estrechos que esto (px del fotograma de 640) se recortan y se amplían para buscar sus
+     * matrículas, que serán pequeñas: las de < 40 px pasan de 80 % a 90 % tapadas, por ~18 ms más en el PC.
+     */
+    const val VEHICLE_CROP_MAX_WIDTH = 300
+
+    /** El recorte, con este margen por lado (la caja se queda corta)… */
+    const val VEHICLE_CROP_MARGIN = 0.2f
+
+    /** …ampliado ×1,5… */
+    const val PLATE_CROP_UPSCALE = 1.5f
+
+    /** …sin pasar de este lado largo… */
     const val PLATE_CROP_MAX_SIDE = 384
 
-    /** Vehículos con un recorte más pequeño se saltan: su matrícula no se puede leer. */
+    /** …y saltándose los recortes más pequeños que esto: su matrícula no se puede leer. */
     const val PLATE_CROP_MIN_SIDE = 16
 
-    /** Además, la imagen entera a este lado largo, para los coches tan cerca que NanoDet no los ve enteros… */
-    const val PLATE_FULL_LONG_SIDE = 320
+    /** Como mucho, los recortes de los 6 vehículos más seguros: un tope para escenas llenas. */
+    const val PLATE_MAX_CROPS = 6
 
-    /** …aceptando solo lo muy seguro. El texto y los teclados se quedaban por debajo de 0,45. */
+    /** Umbral de una matrícula hallada en esos recortes: ampliada, puntúa más (0,45 deja menos FP que 0,4). */
+    const val VEHICLE_CROP_THRESHOLD = 0.45f
+
+    /**
+     * Fuera de los vehículos, una matrícula solo cuenta con esta puntuación o más: son los coches tan cercanos que
+     * no se ven enteros. El texto y los teclados se quedaban por debajo de 0,45.
+     */
     const val PLATE_FULL_THRESHOLD = 0.5f
 
-    /** La misma matrícula hallada en el recorte y en la imagen entera se queda una vez. */
+    /** Si una matrícula sale dos veces (dos picos muy juntos), se queda una. */
     const val PLATE_MERGE_NMS_IOU = 0.3f
 
     /** Una matrícula "está en" un vehículo si el 90 % de ella cae dentro de su caja. */
     const val PLATE_IN_CAR_FRACTION = 0.9f
 
-    /** Zona probable (fail-closed): solo en vehículos con esta puntuación… */
-    const val CAR_ZONE_THRESHOLD = 0.3f
+    /**
+     * Umbral de una matrícula dentro de un vehículo (lab/eval/plate_cars_eval.py). 0,3 → 0,4: los falsos positivos
+     * en coches con texto bajaban a la mitad, perdiendo solo matrículas < 40 px, que no se pueden leer.
+     */
+    const val PLATE_IN_CAR_THRESHOLD = 0.4f
 
-    /** …y de al menos este ancho (px del fotograma de 640), si no se les ha encontrado matrícula. */
-    const val CAR_ZONE_MIN_WIDTH = 200
-
-    /** La zona, relativa a la caja del vehículo: donde caen el 90 % de las matrículas de UC3M-LP. */
-    const val PLATE_ZONE_X0 = 0.05f
-    const val PLATE_ZONE_Y0 = 0.35f
-    const val PLATE_ZONE_X1 = 0.95f
-    const val PLATE_ZONE_Y1 = 0.97f
+    /**
+     * Fotogramas de descanso entre el final de una búsqueda de matrículas y el principio de la siguiente. En el
+     * POCO, con NanoDet, una búsqueda tardaba 450–500 ms y, buscando sin parar, ocupaba la CPU que necesitan las
+     * caras (10–12 fps).
+     * Las matrículas importan menos que las caras; entre búsquedas, el flujo óptico mueve las máscaras.
+     */
+    const val PLATE_SEARCH_REST = 5
 
     // --- Seguimiento de matrículas con flujo óptico (Lucas-Kanade; track/PlateTracker.kt, track/LkFlow.kt) ---
-    // En cada fotograma, la caja de cada matrícula (o zona) se mueve con sus puntos: sigue al coche y al móvil.
+    // En cada fotograma, la caja de cada matrícula se mueve con sus puntos: sigue al coche y al móvil.
 
     /** Puntos (esquinas) por track, como mucho. */
     const val FLOW_MAX_POINTS = 20

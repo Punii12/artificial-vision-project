@@ -2,10 +2,13 @@
 
 Para qué: las matrículas solo se buscan dentro de los vehículos (rama matriculas-coches). Así, el texto, los
 teclados o las pantallas ya no se confunden con matrículas.
+- Primero fue en la app, antes de la CNN de matrículas. Tardaba unos 450–500 ms por búsqueda en el móvil.
+- Ahora es el "profesor": etiqueta los vehículos de UC3M-LP (lab/train/label_uc3m_vehicles.py) para entrenar la
+  cabeza de vehículos de la propia CNN, que en el móvil hace lo mismo en una sola pasada.
+- En lab/eval/plate_cars_eval.py se sigue comparando con él.
 
 El modelo es `object_detection_nanodet_2022nov.onnx` de opencv_zoo (NanoDet-Plus-m-1.5x, entrenado con COCO),
-copiado a assets/nanodet.onnx. Lo usan este módulo y la app (detect/CarDetector.kt, con la decodificación en
-NanoDet.kt; caso compartido en los tests).
+en lab/models/nanodet.onnx (en git, con su licencia).
 
 - Entrada: 1 × 3 × 416 × 416, BGR normalizado con la media y la desviación de NanoDet. El tamaño está fijo
   dentro del ONNX, así que un fotograma de 640×480 se reduce a 416×312 y se centra con bandas negras

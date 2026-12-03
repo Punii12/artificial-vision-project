@@ -25,11 +25,9 @@ import dev.outis.camera.CameraController
 import dev.outis.camera.DeviceRotation
 import dev.outis.camera.FrameConverter
 import dev.outis.databinding.ActivityMainBinding
-import dev.outis.detect.CarDetector
 import dev.outis.detect.HaarFaceDetector
 import dev.outis.detect.PlateDetector
 import dev.outis.detect.PlateFinder
-import dev.outis.detect.PlateKind
 import dev.outis.detect.PlateWorker
 import dev.outis.detect.YuNetFaceDetector
 import dev.outis.detect.label
@@ -121,12 +119,10 @@ class MainActivity : ComponentActivity() {
             Assets.copyToFiles(this, Config.HAAR_FRONTAL_ASSET).absolutePath,
             Assets.copyToFiles(this, Config.HAAR_PROFILE_ASSET).absolutePath,
         )
-        // El modelo de matrículas no va en git (se exporta desde lab/): si falta, solo se tapan caras, y se avisa.
-        // NanoDet sí va en git (como YuNet). Las matrículas se buscan en su propio hilo (PlateWorker).
+        // El modelo de matrículas no va en git (se exporta desde lab/): si falta, o es uno sin cabeza de vehículos,
+        // solo se tapan caras, y se avisa. Las matrículas se buscan en su propio hilo (PlateWorker).
         val plates = try {
-            val plateCnn = PlateDetector(Assets.copyToFiles(this, Config.PLATE_CNN_ASSET).absolutePath)
-            val cars = CarDetector(Assets.copyToFiles(this, Config.NANODET_ASSET).absolutePath)
-            PlateWorker(PlateFinder(cars, plateCnn))
+            PlateWorker(PlateFinder(PlateDetector(Assets.copyToFiles(this, Config.PLATE_CNN_ASSET).absolutePath)))
         } catch (e: Exception) {
             Log.w(TAG, "Sin modelo de matrículas (${Config.PLATE_CNN_ASSET})", e)
             toast(R.string.plates_missing)
@@ -286,9 +282,8 @@ class MainActivity : ComponentActivity() {
         }
         val pt = pipeline.plateTracker
         val plates = pt.tracks.map { t ->
-            val name = if (t.kind == PlateKind.PLATE) "M#${t.id}" else "Z#${t.id}"
-            val label = if (t.lostFrames > 0) "$name sin flujo ${t.lostFrames}/${Config.FLOW_MAX_LOST}" else name
-            DebugBox(pt.coverBox(t), label, if (t.kind == PlateKind.PLATE) TrackState.PLATE else TrackState.PLATE_ZONE)
+            val label = if (t.lostFrames > 0) "M#${t.id} sin flujo ${t.lostFrames}/${Config.FLOW_MAX_LOST}" else "M#${t.id}"
+            DebugBox(pt.coverBox(t), label, TrackState.PLATE)
         }
         val cars = pipeline.lastCars.map { DebugBox(it.box, it.label, TrackState.CAR) }
         return DebugOverlay(stats.lines(), cars + boxes + plates)

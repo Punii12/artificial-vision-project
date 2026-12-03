@@ -2,7 +2,6 @@ package dev.outis.track
 
 import dev.outis.Config
 import dev.outis.detect.PlateHit
-import dev.outis.detect.PlateKind
 import dev.outis.geom.Box
 import kotlin.math.hypot
 import kotlin.math.min
@@ -20,8 +19,8 @@ fun interface CornerFinder {
     fun find(box: Box, max: Int): FloatArray
 }
 
-/** Una matrícula (o zona probable) que se está tapando, en coordenadas del fotograma actual. */
-class PlateTrack internal constructor(val id: Int, box: Box, val kind: PlateKind) {
+/** Una matrícula que se está tapando, en coordenadas del fotograma actual. */
+class PlateTrack internal constructor(val id: Int, box: Box) {
 
     /** Dónde está ahora: la última detección, movida fotograma a fotograma con el flujo de sus puntos. */
     var box: Box = box
@@ -42,7 +41,7 @@ class PlateTrack internal constructor(val id: Int, box: Box, val kind: PlateKind
 }
 
 /**
- * Seguimiento de matrículas con flujo óptico (ARCHITECTURE §3.7). Las búsquedas (NanoDet + CNN) llegan desde
+ * Seguimiento de matrículas con flujo óptico (ARCHITECTURE §3.7). Las búsquedas (la CNN) llegan desde
  * otro hilo, unas pocas veces por segundo y con retraso; entre una y otra, cada caja se mueve con sus puntos
  * en CADA fotograma, así que sigue a la matrícula aunque se muevan el coche o el móvil.
  *
@@ -105,37 +104,29 @@ class PlateTracker(
             val pts = cornersThen.find(hit.box, maxPoints)
             moveBox(hit.box, pts, forward.track(pts))?.box ?: hit.box.expanded(forwardFailMargin)
         }
-        for (kind in PlateKind.entries) {
-            val trackIdx = live.indices.filter { live[it].kind == kind }
-            val hitIdx = hits.indices.filter { hits[it].kind == kind }
-            val match = greedyIouMatch(trackIdx.map { live[it].box }, hitIdx.map { boxes[it] }, iouMin)
-            val taken = BooleanArray(hitIdx.size)
-            for ((k, t) in trackIdx.withIndex()) {
-                val track = live[t]
-                val m = match[k]
-                if (m < 0) {
-                    track.missedDetections++
-                    continue
-                }
-                taken[m] = true
-                track.box = boxes[hitIdx[m]]
-                track.lostFrames = 0
-                track.missedDetections = 0
-                track.points = cornersNow.find(track.box, maxPoints)
+        val match = greedyIouMatch(live.map { it.box }, boxes, iouMin)
+        val taken = BooleanArray(boxes.size)
+        for ((k, track) in live.withIndex()) {
+            val m = match[k]
+            if (m < 0) {
+                track.missedDetections++
+                continue
             }
-            for ((m, h) in hitIdx.withIndex()) {
-                if (taken[m]) continue
-                live += PlateTrack(nextId++, boxes[h], kind).also { it.points = cornersNow.find(it.box, maxPoints) }
-            }
+            taken[m] = true
+            track.box = boxes[m]
+            track.lostFrames = 0
+            track.missedDetections = 0
+            track.points = cornersNow.find(track.box, maxPoints)
         }
         live.removeAll { it.missedDetections > maxMissed }
+        for ((m, box) in boxes.withIndex()) {
+            if (!taken[m]) live += PlateTrack(nextId++, box).also { it.points = cornersNow.find(it.box, maxPoints) }
+        }
     }
 
-    /** Lo que se tapa de un track: su caja con PLATE_ANON_MARGIN (las zonas ya son holgadas), y más si va sin flujo. */
-    fun coverBox(track: PlateTrack): Box {
-        val growth = min(lostMaxGrowth, lostGrowth * track.lostFrames)
-        return track.box.expanded((if (track.kind == PlateKind.PLATE) anonMargin else 0f) + growth)
-    }
+    /** Lo que se tapa de un track: su caja con PLATE_ANON_MARGIN, y más si va sin flujo. */
+    fun coverBox(track: PlateTrack): Box =
+        track.box.expanded(anonMargin + min(lostMaxGrowth, lostGrowth * track.lostFrames))
 
     fun covers(): List<Box> = live.map(::coverBox)
 

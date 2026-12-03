@@ -44,3 +44,15 @@ def test_reparto_fijo_entre_train_y_test():
     assert a == b
     assert sum(k.startswith("test/") for k in a) == 15
     assert len(a) == 100
+
+
+def test_fotos_con_vehiculos_y_sus_cajas():
+    from prepare_coco_negatives import select_vehicles
+    coco = coco_de_prueba()
+    coco["annotations"].append({"image_id": 7, "category_id": 2, "bbox": [1, 2, 3, 4], "iscrowd": 1})
+    for a in coco["annotations"]:
+        a.setdefault("bbox", [10.0, 20.0, 30.0, 40.0])
+    selected = select_vehicles(coco, test_fraction=0.0)
+    # Con vehículos: 2 (coche) y 5 (camión). La 7 tiene un coche "crowd" (vehículos sin caja): fuera.
+    assert sorted(int(k.split("/")[1]) for k in selected) == [2, 5]
+    assert selected["train/000000000002"]["vehicles"] == [[10.0, 20.0, 30.0, 40.0]]   # solo el coche, no la persona

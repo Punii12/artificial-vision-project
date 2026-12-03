@@ -2,7 +2,6 @@ package dev.outis
 
 import dev.outis.anonymize.Pixelator
 import dev.outis.detect.FaceDetector
-import dev.outis.detect.PlateKind
 import dev.outis.detect.PlateWorker
 import dev.outis.detect.Vehicle
 import dev.outis.geom.Box
@@ -54,8 +53,9 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
     var usePlates: Boolean = plateWorker != null
 
     /**
-     * Matrículas y zonas probables que se están tapando (ARCHITECTURE §3.7): las búsquedas llegan de otro hilo,
-     * y entre una y otra cada caja se mueve con el flujo óptico en cada fotograma. Nunca se destapan.
+     * Matrículas que se están tapando (ARCHITECTURE §3.7): las búsquedas llegan de otro hilo, con
+     * PLATE_SEARCH_REST fotogramas de descanso entre una y otra, y entre medias cada caja se mueve con el flujo
+     * óptico. Nunca se destapan.
      */
     val plateTracker = PlateTracker()
 
@@ -73,6 +73,9 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
 
     /** Resultados de búsquedas empezadas antes de este fotograma se descartan (se apagaron las matrículas). */
     private var platesSince = 0L
+
+    /** Fotograma en que se recogió (o falló) la última búsqueda. */
+    private var lastSearchDone = Long.MIN_VALUE / 2
     private var platesFailure: Exception? = null
     private val ncc = NccRelocalizer()
     private val cameraMotion = CameraMotion()
@@ -152,8 +155,7 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
         stats.lostTracks = tracker.tracks.count { it.isLost }
         stats.nccTracks = tracker.tracks.count { it.isRelocalized }
         stats.motionInliers = if (useCameraMotion) cameraMotion.lastInliers else -1
-        stats.plates = if (usePlates && worker != null) plateTracker.tracks.count { it.kind == PlateKind.PLATE } else -1
-        stats.plateZones = plateTracker.tracks.count { it.kind == PlateKind.ZONE }
+        stats.plates = if (usePlates && worker != null) plateTracker.tracks.size else -1
         stats.detectSize = det
     }
 
@@ -172,8 +174,10 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
             worker.poll()
         } catch (e: Exception) {
             platesFailure = e
+            lastSearchDone = frameIndex
             null
         }
+        if (result != null) lastSearchDone = frameIndex
         if (result != null && result.frameIndex >= platesSince) {
             platesFailure = null
             stats.plateSearchMs = result.ms
@@ -183,8 +187,11 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
                 plateTracker.detected(result.found.hits, lk.between(searchedGray, gray), lk.corners(searchedGray), lk.corners(gray))
             }
         }
-        // 3. Si el hilo está libre, busca en este fotograma (copiado antes de pixelar nada).
-        if (worker.offer(rgba, frameIndex)) gray.copyTo(searchedGray)
+        // 3. Si el hilo está libre y ya ha descansado PLATE_SEARCH_REST fotogramas, busca en este fotograma,
+        //    copiado antes de pixelar nada.
+        if (frameIndex - lastSearchDone >= Config.PLATE_SEARCH_REST && worker.offer(rgba, frameIndex)) {
+            gray.copyTo(searchedGray)
+        }
         gray.copyTo(prevGray)
         return plateTracker.covers()
     }
