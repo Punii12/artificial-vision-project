@@ -19,8 +19,14 @@ enum class TrackState {
     /** Ni YuNet ni la NCC: posición predicha a velocidad constante (naranja). */
     PREDICTED,
 
-    /** Una matrícula (magenta), detectada o mantenida por su tracker. */
+    /** Una matrícula (magenta), detectada o movida con el flujo óptico. */
     PLATE,
+
+    /** La zona probable de la matrícula de un vehículo cercano en el que no se ha encontrado (amarillo). */
+    PLATE_ZONE,
+
+    /** Un vehículo de la última búsqueda (azul), donde estaba en el fotograma buscado. No se tapa. */
+    CAR,
 }
 
 /** Caja en coordenadas del fotograma. */

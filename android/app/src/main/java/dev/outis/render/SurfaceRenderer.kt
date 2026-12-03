@@ -29,6 +29,8 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
     private val trackPaint = boxPaint(Color.GREEN)
     private val nccPaint = boxPaint(Color.CYAN)
     private val platePaint = boxPaint(Color.MAGENTA)
+    private val zonePaint = boxPaint(Color.YELLOW)
+    private val carPaint = boxPaint(CAR_COLOR)
     private val lostPaint = boxPaint(LOST_COLOR)
 
     init {
@@ -91,6 +93,8 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
                 TrackState.RELOCALIZED -> nccPaint
                 TrackState.PREDICTED -> lostPaint
                 TrackState.PLATE -> platePaint
+                TrackState.PLATE_ZONE -> zonePaint
+                TrackState.CAR -> carPaint
             }
             canvas.drawRect(left, top, dst.left + b.box.right * sx, dst.top + b.box.bottom * sy, paint)
             canvas.drawText(b.label, left + LABEL_INSET_PX, top + TEXT_SIZE_PX, textPaint)
@@ -111,6 +115,7 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
         const val BOX_STROKE_PX = 4f
         const val LABEL_INSET_PX = 8f
         const val LOST_COLOR = 0xFFFF9800.toInt()   // naranja
+        const val CAR_COLOR = 0xFF4FA3FF.toInt()    // azul claro
 
         fun boxPaint(color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = color

@@ -12,6 +12,7 @@ DATA_DIR = REPO_ROOT / "data"        # vídeos e imágenes reales: fuera de git
 MODELS_DIR = REPO_ROOT / "models"    # modelos entrenados por nosotros: fuera de git
 ASSETS_DIR = REPO_ROOT / "android" / "app" / "src" / "main" / "assets"
 YUNET_MODEL = ASSETS_DIR / "yunet.onnx"   # el mismo fichero que usa la app
+NANODET_MODEL = ASSETS_DIR / "nanodet.onnx"   # vehículos (opencv_zoo, Apache 2.0); el mismo que la app
 CASCADES_DIR = ASSETS_DIR / "cascades"     # cascadas Haar de OpenCV (las mismas que usa la app)
 HAAR_FRONTAL = CASCADES_DIR / "haarcascade_frontalface_default.xml"
 HAAR_PROFILE = CASCADES_DIR / "haarcascade_profileface.xml"
@@ -61,6 +62,26 @@ PLATE_CNN_LR = 1e-3
 PLATE_CNN_VAL_FRACTION = 0.1                 # parte del conjunto de entrenamiento que se aparta para validar
 PLATE_CNN_INPUT_LONG_SIDE = 640              # la app le pasa el fotograma de 640×480 (múltiplo de 32)
 PLATE_CNN_THRESHOLD = 0.3                    # pico mínimo del heatmap para aceptar una matrícula
+
+# --- Matrículas dentro de vehículos (rama matriculas-coches, 2026-12-03) ---
+# Medido con lab/eval/plate_cars_eval.py en UC3M-LP test y en los negativos de COCO.
+NANODET_SIDE = 416                           # entrada de NanoDet (fija dentro del ONNX)
+CAR_SCORE_THRESHOLD = 0.2                    # vehículos en los que se buscan matrículas (98 % las contiene)
+CAR_NMS_IOU = 0.5
+PLATE_CROP_MARGIN = 0.1                      # el recorte del vehículo se amplía esto por lado
+PLATE_CROP_UPSCALE = 1.5                     # y se amplía ×1,5 (las matrículas lejanas pasan de 83 % a 94 %)
+PLATE_CROP_MAX_SIDE = 384                    # sin pasar de este lado largo (640 → 384: recortes 60 → 36 ms, −0,5 %)
+PLATE_CROP_MIN_SIDE = 16                     # vehículos más pequeños: su matrícula no se lee
+PLATE_FULL_LONG_SIDE = 320                   # además, la imagen entera a 320 px…
+PLATE_FULL_THRESHOLD = 0.5                   # …aceptando solo lo muy seguro: coches tan cerca que NanoDet no ve
+PLATE_MERGE_NMS_IOU = 0.3                    # una misma matrícula hallada en el recorte y en la imagen entera
+PLATE_IN_CAR_FRACTION = 0.9                  # una matrícula "está en" un vehículo si el 90 % de ella cae dentro
+CAR_ZONE_THRESHOLD = 0.3                     # zona probable (fail-closed) solo en vehículos seguros…
+CAR_ZONE_MIN_WIDTH = 200                     # …y cercanos (px de ancho a 640), si no se les ha hallado matrícula
+PLATE_ZONE_X0 = 0.05                         # la zona, relativa a la caja del vehículo: donde caen el 90 % de
+PLATE_ZONE_Y0 = 0.35                         # las matrículas de UC3M-LP (centro x 0,18–0,86, y 0,42–0,88)
+PLATE_ZONE_X1 = 0.95
+PLATE_ZONE_Y1 = 0.97
 
 # --- Negativos de la CNN: fotos sin vehículos de COCO val2017 (lab/train/prepare_coco_negatives.py) ---
 # Sin ellos, la red daba falsos positivos sin parar con texto y teclados (UC3M-LP solo tiene calles con coches).

@@ -25,9 +25,14 @@ import dev.outis.camera.CameraController
 import dev.outis.camera.DeviceRotation
 import dev.outis.camera.FrameConverter
 import dev.outis.databinding.ActivityMainBinding
+import dev.outis.detect.CarDetector
 import dev.outis.detect.HaarFaceDetector
 import dev.outis.detect.PlateDetector
+import dev.outis.detect.PlateFinder
+import dev.outis.detect.PlateKind
+import dev.outis.detect.PlateWorker
 import dev.outis.detect.YuNetFaceDetector
+import dev.outis.detect.label
 import dev.outis.geom.IntSize
 import dev.outis.record.Recorder
 import dev.outis.render.DebugBox
@@ -117,8 +122,11 @@ class MainActivity : ComponentActivity() {
             Assets.copyToFiles(this, Config.HAAR_PROFILE_ASSET).absolutePath,
         )
         // El modelo de matrículas no va en git (se exporta desde lab/): si falta, solo se tapan caras, y se avisa.
+        // NanoDet sí va en git (como YuNet). Las matrículas se buscan en su propio hilo (PlateWorker).
         val plates = try {
-            PlateDetector(Assets.copyToFiles(this, Config.PLATE_CNN_ASSET).absolutePath)
+            val plateCnn = PlateDetector(Assets.copyToFiles(this, Config.PLATE_CNN_ASSET).absolutePath)
+            val cars = CarDetector(Assets.copyToFiles(this, Config.NANODET_ASSET).absolutePath)
+            PlateWorker(PlateFinder(cars, plateCnn))
         } catch (e: Exception) {
             Log.w(TAG, "Sin modelo de matrículas (${Config.PLATE_CNN_ASSET})", e)
             toast(R.string.plates_missing)
@@ -160,6 +168,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         analysisExecutor.shutdown()   // lo que ya esté en cola (por ejemplo, parar la grabación) se ejecuta igual
+        pipeline?.close()             // y el hilo de matrículas
     }
 
     /** Hilo de análisis: un fotograma de la cámara → anonimizado → pantalla. */
@@ -275,8 +284,14 @@ class MainActivity : ComponentActivity() {
             }
             DebugBox(tracker.coverBox(t), label, state)
         }
-        val plates = pipeline.plateTracker.let { pt -> pt.tracks.map { DebugBox(pt.coverBox(it), "M#${it.id}", TrackState.PLATE) } }
-        return DebugOverlay(stats.lines(), boxes + plates)
+        val pt = pipeline.plateTracker
+        val plates = pt.tracks.map { t ->
+            val name = if (t.kind == PlateKind.PLATE) "M#${t.id}" else "Z#${t.id}"
+            val label = if (t.lostFrames > 0) "$name sin flujo ${t.lostFrames}/${Config.FLOW_MAX_LOST}" else name
+            DebugBox(pt.coverBox(t), label, if (t.kind == PlateKind.PLATE) TrackState.PLATE else TrackState.PLATE_ZONE)
+        }
+        val cars = pipeline.lastCars.map { DebugBox(it.box, it.label, TrackState.CAR) }
+        return DebugOverlay(stats.lines(), cars + boxes + plates)
     }
 
     private fun setupControls(yunet: YuNetFaceDetector) {

@@ -60,7 +60,7 @@ Proyecto personal (hobby), inspirado en un proyecto de Visión Artificial de 3.�
 CameraX ImageAnalysis (YUV 640×480, KEEP_ONLY_LATEST)
   └─► rotar/espejar → RGBA (salida) + BGR reducido (detección)
         ├─► caras, en CADA fotograma: YuNet (por defecto) | modo clásico: Haar ∪ HOG+SVM propio
-        └─► matrículas, cada M fotogramas: CNN propia (CenterNet), a 640×480
+        └─► matrículas, en otro hilo: vehículos (NanoDet) → CNN propia en cada uno; entre búsquedas, flujo óptico
   ▼
 [tracker] v1: asociación por IoU + persistencia fail-closed a velocidad constante
           v2: + relocalización por NCC              (temas 5, 6)
@@ -81,7 +81,7 @@ Todo ocurre en el mismo sistema de coordenadas: se rota **antes** de detectar. E
 |---|---|---|---|
 | Detección de caras | **YuNet** | Viola-Jones (cascadas Haar frontal + perfil + perfil espejado) ∪ HOG+SVM propio, con NMS | 8, 5 |
 | Seguimiento | IoU + persistencia | NCC (`matchTemplate`); homografía con ORB+RANSAC | 5, 6 |
-| Matrículas | CNN pequeña propia (CenterNet, entrenada en `lab/`) | Sobel x + Otsu + cierre + relación de aspecto → HOG+SVM (solo en `lab/`: no llegaba) | 2–5 |
+| Matrículas | Vehículos (NanoDet) → CNN pequeña propia (CenterNet, entrenada en `lab/`), seguidas con flujo óptico | Sobel x + Otsu + cierre + relación de aspecto → HOG+SVM (solo en `lab/`: no llegaba) | 2–5 |
 | Anonimización | Pixelado por bloques | El mismo pixelado, en NumPy | 2 |
 | Gesto (opcional) | MediaPipe Gesture Recognizer (`Open_Palm`) | Piel en YCrCb o con K-means + HOG+SVM | 4, 5 |
 | Lista blanca (opcional) | SFace (alineada con los puntos de YuNet) | LBPH y Eigenfaces, para comparar | 7, 9 |
@@ -120,7 +120,9 @@ Todo ocurre en el mismo sistema de coordenadas: se rota **antes** de detectar. E
 - La lógica del tracker (asociación, estados, edades, márgenes) se escribe en **Kotlin puro, sin tipos de OpenCV**, para poder testearla con JUnit en el PC.
 
 ### 5.3 Matrículas
-- **En la app (decidido en el H5, 2026-12-03): una CNN pequeña propia.** Es un CenterNet sobre MobileNetV3-small, entrenado con UC3M-LP y con negativos de COCO (fotos sin vehículos) en `lab/`, y exportado a ONNX para OpenCV DNN. Trabaja a 640×480 y tapa el 95 % de las matrículas de test, con 0,12 FP/imagen en la calle y 0,03 en fotos sin vehículos. Detalle en `docs/ARCHITECTURE.md` §3.7.
+- **En la app (decidido en el H5, 2026-12-03): una CNN pequeña propia.** Es un CenterNet sobre MobileNetV3-small, entrenado con UC3M-LP y con negativos de COCO (fotos sin vehículos) en `lab/`, y exportado a ONNX para OpenCV DNN.
+- **Solo dentro de vehículos (rama `matriculas-coches`, 2026-12-03):** NanoDet (opencv_zoo) encuentra los vehículos y la CNN mira el recorte ampliado de cada uno. Además, mira el fotograma entero reducido, aceptando solo lo muy seguro (coches tan cerca que NanoDet no los ve). Un vehículo cercano sin matrícula encontrada tapa su zona probable (fail-closed). En UC3M-LP test tapa el 97 % con 0,09 FP/imagen, y en fotos sin vehículos, 0,003.
+- **En un hilo aparte, con flujo óptico:** la búsqueda (NanoDet + CNN) va a su ritmo, sin frenar el fotograma. En cada fotograma, Lucas-Kanade mueve cada máscara con los puntos de su matrícula. Detalle en `docs/ARCHITECTURE.md` §3.7.
 - **Lo clásico, como miniproyecto en `lab/`** (no llegaba: ver `docs/TASKS.md`, H5):
 	- **Candidatas:**
 		1. Sobel en x (los caracteres tienen muchos bordes verticales).
@@ -129,7 +131,7 @@ Todo ocurre en el mismo sistema de coordenadas: se rota **antes** de detectar. E
 		4. Contornos filtrados por relación de aspecto (≈ 3–6:1) y por área.
 	- **Verificación:** HOG+SVM con una ventana de **112×24**. Su proporción (4,67:1) se acerca a la de la matrícula UE. 94×20 no vale en `HOGDescriptor` con celdas de 8.
 	- El recall de las candidatas se mide por separado: si la matrícula no sale como candidata, el SVM no puede arreglarlo.
-- Se detecta cada M = 5 fotogramas. Las matrículas nunca pasan a `VISIBLE`.
+- La búsqueda va a la velocidad de su hilo (antes, cada M = 5 fotogramas). Las matrículas nunca pasan a `VISIBLE`.
 
 ### 5.4 Gesto y lista blanca (opcionales, más adelante)
 - Cada track de cara tiene un estado: `ANON` o `VISIBLE`. Todo track nuevo empieza en `ANON`.

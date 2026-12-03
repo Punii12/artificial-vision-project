@@ -35,6 +35,13 @@ def iou(a, b) -> float:
     return inter / (aw * ah + bw * bh - inter)
 
 
+def inside_fraction(inner, outer) -> float:
+    """Fracción del área de `inner` que cae dentro de `outer`, en [0, 1]."""
+    ix = min(inner[0] + inner[2], outer[0] + outer[2]) - max(inner[0], outer[0])
+    iy = min(inner[1] + inner[3], outer[1] + outer[3]) - max(inner[1], outer[1])
+    return ix * iy / (inner[2] * inner[3]) if ix > 0 and iy > 0 else 0.0
+
+
 def pixel_rect(box, image_w: int, image_h: int):
     """Rectángulo de píxeles que contiene la caja, redondeando HACIA FUERA y recortado a la imagen.
 

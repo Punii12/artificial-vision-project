@@ -31,7 +31,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # para importar anon/ al ejecutarlo como script
 
 from anon import config  # noqa: E402
-from anon.boxes import expand_box, iou, scale_box  # noqa: E402
+from anon.boxes import expand_box, inside_fraction, iou, scale_box  # noqa: E402
 from anon.nms import nms  # noqa: E402
 
 WIDTH_BINS = [(0, 40), (40, 60), (60, 100), (100, 10_000)]     # ancho de la matrícula a 640 px
@@ -39,11 +39,6 @@ NMS_IOU = 0.3
 COVER_FRACTION = 0.9
 ANON_MARGIN = 0.15                                              # el de la app (Config.ANON_MARGIN)
 
-
-def inside_fraction(inner, outer) -> float:
-    ix = min(inner[0] + inner[2], outer[0] + outer[2]) - max(inner[0], outer[0])
-    iy = min(inner[1] + inner[3], outer[1] + outer[3]) - max(inner[1], outer[1])
-    return max(0.0, ix) * max(0.0, iy) / (inner[2] * inner[3]) if ix > 0 and iy > 0 else 0.0
 
 
 def load_detector(path: Path) -> cv2.HOGDescriptor:

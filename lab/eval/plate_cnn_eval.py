@@ -22,9 +22,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # para importar anon/ y eval/
 
 from anon import config  # noqa: E402
-from anon.boxes import expand_box, iou, scale_box  # noqa: E402
+from anon.boxes import expand_box, inside_fraction, iou, scale_box  # noqa: E402
 from anon.centernet import decode  # noqa: E402
-from eval.plate_detect import ANON_MARGIN, COVER_FRACTION, WIDTH_BINS, inside_fraction  # noqa: E402
+from eval.plate_detect import ANON_MARGIN, COVER_FRACTION, WIDTH_BINS  # noqa: E402
 
 PAD = 32
 

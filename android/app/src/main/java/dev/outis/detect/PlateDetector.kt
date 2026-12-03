@@ -7,31 +7,27 @@ import org.opencv.core.Mat
 import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.dnn.Dnn
-import org.opencv.imgproc.Imgproc
 
 /**
- * Matrículas (CLAUDE.md §5.3): la CNN propia (CenterNet sobre MobileNetV3-small, entrenada con UC3M-LP en
+ * La CNN de matrículas (CenterNet sobre MobileNetV3-small, entrenada con UC3M-LP y negativos de COCO en
  * lab/train/plate_cnn.py y exportada a ONNX), con OpenCV DNN, como YuNet.
  *
- * Entrada: el fotograma RGBA. La red recibe RGB en 0–255 (normaliza ella misma) y pide lados múltiplos de 32:
- * se rellena por abajo y por la derecha, así que las cajas salen ya en coordenadas del fotograma. Equivale a
+ * Entrada: una imagen RGB de cualquier tamaño (el recorte de un vehículo o el fotograma reducido; ver
+ * PlateFinder). La red recibe RGB en 0–255 (normaliza ella misma) y pide lados múltiplos de 32: se rellena por
+ * abajo y por la derecha, así que las cajas salen ya en coordenadas de la imagen. Equivale a
  * lab/eval/plate_cnn_eval.py::detect (decodeCenterNet ≡ lab/anon/centernet.py::decode).
  *
- * Crea Mats: construir solo después de cargar OpenCV. Uso desde un solo hilo (el de análisis).
+ * Crea Mats: construir solo después de cargar OpenCV. Uso desde un solo hilo (el de PlateWorker).
  */
 class PlateDetector(modelPath: String) {
 
     private val net = Dnn.readNetFromONNX(modelPath)
-    private val rgb = Mat()
     private val padded = Mat()
     private val outputs = ArrayList<Mat>()
 
-    @Volatile
-    var threshold: Float = Config.PLATE_CNN_THRESHOLD
-
-    /** Matrículas del fotograma RGBA, en sus coordenadas, de más a menos puntuación. */
-    fun detect(rgba: Mat): List<Detection> {
-        Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
+    /** Matrículas de la imagen RGB `rgb` con puntuación ≥ `threshold`, en sus coordenadas, de más a menos puntuación. */
+    fun detect(rgb: Mat, threshold: Float = Config.PLATE_CNN_THRESHOLD): List<Detection> {
+        check(rgb.channels() == 3) { "La CNN de matrículas espera RGB" }
         val w = roundUp(rgb.cols())
         val h = roundUp(rgb.rows())
         Core.copyMakeBorder(rgb, padded, 0, h - rgb.rows(), 0, w - rgb.cols(), Core.BORDER_CONSTANT, Scalar(0.0, 0.0, 0.0))

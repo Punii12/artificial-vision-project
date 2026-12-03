@@ -2,16 +2,22 @@ package dev.outis
 
 import dev.outis.anonymize.Pixelator
 import dev.outis.detect.FaceDetector
-import dev.outis.detect.PlateDetector
+import dev.outis.detect.PlateKind
+import dev.outis.detect.PlateWorker
+import dev.outis.detect.Vehicle
+import dev.outis.geom.Box
 import dev.outis.geom.Geometry
 import dev.outis.render.FrameStats
 import dev.outis.render.Stage
 import dev.outis.track.CameraMotion
+import dev.outis.track.LkFlow
 import dev.outis.track.NccRelocalizer
+import dev.outis.track.PlateTracker
 import dev.outis.track.Tracker
 import org.opencv.core.Mat
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
+import java.io.Closeable
 
 /**
  * El pipeline de Outis: un fotograma RGBA entra y sale anonimizado (en sitio).
@@ -20,9 +26,10 @@ import org.opencv.imgproc.Imgproc
  * Uso desde un solo hilo (el de análisis); `detector` y `detectLongSide` se pueden cambiar desde la interfaz
  * y se aplican en el siguiente fotograma.
  *
- * `plateDetector`: la CNN de matrículas, o null si su modelo no está en assets/models/ (entonces solo caras).
+ * `plateWorker`: la búsqueda de matrículas en su hilo, o null si el modelo de la CNN no está en assets/models/
+ * (entonces solo caras). Cerrar el Pipeline la detiene.
  */
-class Pipeline(detector: FaceDetector, private val plateDetector: PlateDetector?) {
+class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : Closeable {
 
     /** YuNet o el modo clásico (HaarFaceDetector). */
     @Volatile
@@ -44,16 +51,29 @@ class Pipeline(detector: FaceDetector, private val plateDetector: PlateDetector?
 
     /** Matrículas (CLAUDE.md §5.3). Se pueden apagar desde "Depuración". */
     @Volatile
-    var usePlates: Boolean = plateDetector != null
+    var usePlates: Boolean = plateWorker != null
 
     /**
-     * Tracker de matrículas, aparte del de caras. Como se detectan cada PLATE_DETECT_EVERY fotogramas, entre medias
-     * las mantiene tapadas (perdidas, a velocidad constante); aguanta PLATE_TRACK_MAX_AGE sin detección.
-     * Las matrículas nunca se destapan (no hay VISIBLE para ellas).
+     * Matrículas y zonas probables que se están tapando (ARCHITECTURE §3.7): las búsquedas llegan de otro hilo,
+     * y entre una y otra cada caja se mueve con el flujo óptico en cada fotograma. Nunca se destapan.
      */
-    val plateTracker = Tracker(maxAge = Config.PLATE_TRACK_MAX_AGE, anonMargin = Config.PLATE_ANON_MARGIN)
+    val plateTracker = PlateTracker()
+
+    /** Vehículos de la última búsqueda, en coordenadas del fotograma en que se buscaron. Para el overlay. */
+    var lastCars: List<Vehicle> = emptyList()
+        private set
 
     private var frameIndex = 0L
+    private val lk = LkFlow()
+    private val gray = Mat()
+    private val prevGray = Mat()
+
+    /** El gris del fotograma que está buscando (o acaba de buscar) PlateWorker. */
+    private val searchedGray = Mat()
+
+    /** Resultados de búsquedas empezadas antes de este fotograma se descartan (se apagaron las matrículas). */
+    private var platesSince = 0L
+    private var platesFailure: Exception? = null
     private val ncc = NccRelocalizer()
     private val cameraMotion = CameraMotion()
     private val pixelator = Pixelator()
@@ -107,13 +127,17 @@ class Pipeline(detector: FaceDetector, private val plateDetector: PlateDetector?
         }
         t = stats.mark(Stage.TRACK, t)
 
-        // 3c. Matrículas: la CNN cada PLATE_DETECT_EVERY fotogramas (CLAUDE.md §5.3); entre medias, su tracker las
-        //     mantiene tapadas. Va antes de pixelar las caras: la red ve el fotograma sin tocar.
-        val detectPlates = usePlates && frameIndex % Config.PLATE_DETECT_EVERY == 0L
-        val plates = if (detectPlates) plateDetector?.detect(rgba)?.map { it.box }.orEmpty() else emptyList()
-        val plateCover = plateTracker.update(plates)
+        // 3c. Matrículas: el flujo óptico mueve las máscaras en cada fotograma, y las búsquedas (en otro hilo)
+        //     las crean y las corrigen. Va antes de pixelar las caras: la búsqueda recibe el fotograma sin tocar.
+        val worker = plateWorker
+        val plateCover = if (usePlates && worker != null) trackPlates(worker, rgba, stats) else {
+            resetPlates()
+            emptyList()
+        }
         frameIndex++
         t = stats.mark(Stage.PLATES, t)
+        // Fail-closed: si la búsqueda de matrículas falla, no se pinta el fotograma (principio 3).
+        platesFailure?.let { throw IllegalStateException("La búsqueda de matrículas ha fallado", it) }
 
         // 4. Se tapa lo que dicen los trackers: las detecciones de este fotograma ∪ los tracks perdidos
         //    que siguen vivos, con el margen ya aplicado (ARCHITECTURE §2).
@@ -128,7 +152,52 @@ class Pipeline(detector: FaceDetector, private val plateDetector: PlateDetector?
         stats.lostTracks = tracker.tracks.count { it.isLost }
         stats.nccTracks = tracker.tracks.count { it.isRelocalized }
         stats.motionInliers = if (useCameraMotion) cameraMotion.lastInliers else -1
-        stats.plates = if (usePlates && plateDetector != null) plateTracker.tracks.size else -1
+        stats.plates = if (usePlates && worker != null) plateTracker.tracks.count { it.kind == PlateKind.PLATE } else -1
+        stats.plateZones = plateTracker.tracks.count { it.kind == PlateKind.ZONE }
         stats.detectSize = det
+    }
+
+    /** Un fotograma de matrículas (ARCHITECTURE §3.7). Devuelve lo que hay que tapar. */
+    private fun trackPlates(worker: PlateWorker, rgba: Mat, stats: FrameStats): List<Box> {
+        Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+        // 1. Cada máscara se mueve con el flujo desde el fotograma anterior. En el primero, o si ha cambiado el
+        //    tamaño (se ha girado el móvil o cambiado de cámara), se empieza de cero.
+        if (!prevGray.empty() && prevGray.size() == gray.size()) {
+            plateTracker.step(lk.between(prevGray, gray), lk.corners(gray))
+        } else {
+            plateTracker.clear()
+        }
+        // 2. Si ha acabado una búsqueda, lo hallado se trae (con el flujo) desde su fotograma hasta este.
+        val result = try {
+            worker.poll()
+        } catch (e: Exception) {
+            platesFailure = e
+            null
+        }
+        if (result != null && result.frameIndex >= platesSince) {
+            platesFailure = null
+            stats.plateSearchMs = result.ms
+            stats.cars = result.found.cars.size
+            lastCars = result.found.cars
+            if (searchedGray.size() == gray.size()) {
+                plateTracker.detected(result.found.hits, lk.between(searchedGray, gray), lk.corners(searchedGray), lk.corners(gray))
+            }
+        }
+        // 3. Si el hilo está libre, busca en este fotograma (copiado antes de pixelar nada).
+        if (worker.offer(rgba, frameIndex)) gray.copyTo(searchedGray)
+        gray.copyTo(prevGray)
+        return plateTracker.covers()
+    }
+
+    private fun resetPlates() {
+        plateTracker.clear()
+        prevGray.release()
+        lastCars = emptyList()
+        platesFailure = null
+        platesSince = frameIndex + 1
+    }
+
+    override fun close() {
+        plateWorker?.close()
     }
 }

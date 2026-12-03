@@ -72,7 +72,7 @@ object Config {
     /** |h31|, |h32| máximos (en la imagen de MOTION_LONG_SIDE): más perspectiva sería un error de RANSAC. */
     const val MOTION_MAX_PERSPECTIVE = 0.002
 
-    // --- Matrículas: CNN propia, CenterNet sobre MobileNetV3-small (CLAUDE.md §5.3, ARCHITECTURE §3.8) ---
+    // --- Matrículas: CNN propia, CenterNet sobre MobileNetV3-small (CLAUDE.md §5.3, ARCHITECTURE §3.7) ---
     // Entrenada en lab/ con UC3M-LP. Los que también están en lab/anon/config.py se llaman igual (test).
 
     /** Exportado por lab/export/export_plate_cnn.py y copiado a assets/models/ (fuera de git). */
@@ -81,20 +81,106 @@ object Config {
     /** Paso de la rejilla de salida de la red (px). */
     const val PLATE_CNN_STRIDE = 8
 
-    /** Pico mínimo del heatmap para aceptar una matrícula (calibrado en lab/eval/plate_cnn_eval.py). */
+    /** Pico mínimo del heatmap para aceptar una matrícula dentro de un vehículo (lab/eval/plate_cars_eval.py). */
     const val PLATE_CNN_THRESHOLD = 0.3f
 
-    /** Como mucho, estas matrículas por fotograma (las de más puntuación). */
+    /** Como mucho, estas matrículas por imagen (las de más puntuación). */
     const val PLATE_CNN_MAX_DETECTIONS = 20
-
-    /** Las matrículas se buscan cada M fotogramas (CLAUDE.md §5.3); entre medias, las mantiene su tracker. */
-    const val PLATE_DETECT_EVERY = 5
-
-    /** Fotogramas sin detección que aguanta un track de matrícula: 2 × M, así tolera que falle una búsqueda. */
-    const val PLATE_TRACK_MAX_AGE = 10
 
     /** Margen de la máscara de una matrícula, como ANON_MARGIN para las caras. */
     const val PLATE_ANON_MARGIN = 0.15f
+
+    // --- Matrículas dentro de vehículos (rama matriculas-coches; lab/anon/plate_search.py) ---
+    // Las matrículas se buscan en un hilo aparte (PlateWorker), sin frenar el fotograma.
+
+    /** NanoDet-Plus (opencv_zoo, Apache 2.0, en git como YuNet): vehículos de COCO. */
+    const val NANODET_ASSET = "nanodet.onnx"
+
+    /** Entrada de NanoDet (fija dentro del ONNX): el fotograma se reduce y se centra con bandas (letterbox). */
+    const val NANODET_SIDE = 416
+
+    /** Vehículos en los que se buscan matrículas. Con 0,2, el 98 % de las de UC3M-LP test caen dentro de uno. */
+    const val CAR_SCORE_THRESHOLD = 0.2f
+    const val CAR_NMS_IOU = 0.5f
+
+    /** El recorte de cada vehículo se amplía esto por lado… */
+    const val PLATE_CROP_MARGIN = 0.1f
+
+    /** …y se reescala ×1,5 antes de la CNN (las matrículas lejanas, < 40 px, pasan de 83 % a 94 % tapadas)… */
+    const val PLATE_CROP_UPSCALE = 1.5f
+
+    /**
+     * …sin pasar de este lado largo. Un coche grande tiene una matrícula grande: no hace falta verlo a 640.
+     * 640 → 384: los recortes, de 60 a 36 ms en el PC, tapando un 0,5 % menos (lab/eval/plate_cars_eval.py).
+     */
+    const val PLATE_CROP_MAX_SIDE = 384
+
+    /** Vehículos con un recorte más pequeño se saltan: su matrícula no se puede leer. */
+    const val PLATE_CROP_MIN_SIDE = 16
+
+    /** Además, la imagen entera a este lado largo, para los coches tan cerca que NanoDet no los ve enteros… */
+    const val PLATE_FULL_LONG_SIDE = 320
+
+    /** …aceptando solo lo muy seguro. El texto y los teclados se quedaban por debajo de 0,45. */
+    const val PLATE_FULL_THRESHOLD = 0.5f
+
+    /** La misma matrícula hallada en el recorte y en la imagen entera se queda una vez. */
+    const val PLATE_MERGE_NMS_IOU = 0.3f
+
+    /** Una matrícula "está en" un vehículo si el 90 % de ella cae dentro de su caja. */
+    const val PLATE_IN_CAR_FRACTION = 0.9f
+
+    /** Zona probable (fail-closed): solo en vehículos con esta puntuación… */
+    const val CAR_ZONE_THRESHOLD = 0.3f
+
+    /** …y de al menos este ancho (px del fotograma de 640), si no se les ha encontrado matrícula. */
+    const val CAR_ZONE_MIN_WIDTH = 200
+
+    /** La zona, relativa a la caja del vehículo: donde caen el 90 % de las matrículas de UC3M-LP. */
+    const val PLATE_ZONE_X0 = 0.05f
+    const val PLATE_ZONE_Y0 = 0.35f
+    const val PLATE_ZONE_X1 = 0.95f
+    const val PLATE_ZONE_Y1 = 0.97f
+
+    // --- Seguimiento de matrículas con flujo óptico (Lucas-Kanade; track/PlateTracker.kt, track/LkFlow.kt) ---
+    // En cada fotograma, la caja de cada matrícula (o zona) se mueve con sus puntos: sigue al coche y al móvil.
+
+    /** Puntos (esquinas) por track, como mucho. */
+    const val FLOW_MAX_POINTS = 20
+
+    /** Si le quedan menos, se buscan esquinas nuevas dentro de su caja. */
+    const val FLOW_RESEED_BELOW = 8
+
+    /** Con menos puntos válidos que estos, el flujo de ese fotograma no vale (el track se da por perdido). */
+    const val FLOW_MIN_POINTS = 3
+
+    /** Ventana de Lucas-Kanade (px) y niveles de la pirámide: desplazamientos de hasta ~80 px entre fotogramas. */
+    const val FLOW_WINDOW = 21
+    const val FLOW_LEVELS = 3
+
+    /** Un punto vale si al seguirlo hacia delante y luego hacia atrás vuelve a menos de esto (px). */
+    const val FLOW_FB_MAX_PX = 1.5f
+
+    /** Cambio de tamaño máximo de una caja entre dos fotogramas seguidos (y su inverso). */
+    const val FLOW_MAX_SCALE_STEP = 1.15f
+
+    /** Fotogramas seguidos sin flujo que aguanta un track antes de borrarse (~0,5 s)… */
+    const val FLOW_MAX_LOST = 15
+
+    /** …y mientras tanto su máscara crece esto por fotograma (sin flujo, no sabemos hacia dónde se ha movido). */
+    const val FLOW_LOST_GROWTH = 0.1f
+
+    /** Tope de ese crecimiento (por lado, relativo a la caja). */
+    const val FLOW_LOST_MAX_GROWTH = 0.6f
+
+    /** Si una detección no se puede traer con el flujo hasta el fotograma actual, se tapa con este margen extra. */
+    const val FLOW_FORWARD_FAIL_MARGIN = 0.3f
+
+    /** IoU mínimo para asociar una detección (ya traída al fotograma actual) con su track. */
+    const val PLATE_TRACK_IOU_MIN = 0.2f
+
+    /** Búsquedas seguidas que aguanta un track sin que se vuelva a encontrar su matrícula (fail-closed). */
+    const val PLATE_MAX_MISSED_DETECTIONS = 2
 
     // --- Modo clásico (demo): Viola-Jones (CLAUDE.md §5.1) ---
 

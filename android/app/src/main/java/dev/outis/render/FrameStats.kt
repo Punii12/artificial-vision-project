@@ -35,6 +35,15 @@ class FrameStats {
 
     /** Matrículas que se están tapando (tracks); −1 si las matrículas están apagadas o falta su modelo. */
     var plates = -1
+
+    /** Zonas probables que se están tapando (vehículos cercanos sin matrícula encontrada). */
+    var plateZones = 0
+
+    /** Vehículos en la última búsqueda de matrículas. */
+    var cars = 0
+
+    /** Lo que tardó la última búsqueda de matrículas en su hilo (NanoDet + CNN), en ms. */
+    var plateSearchMs = 0f
     var detectSize = IntSize(0, 0)
     var threshold = 0f
     var classic = false
@@ -62,7 +71,8 @@ class FrameStats {
             if (classic) "clásico (Haar)" else "YuNet, umbral %.2f".format(threshold),
         "$tracks tracks · $lostTracks perdidos ($nccTracks por NCC)",
         if (motionInliers < 0) "cámara: no" else "cámara: $motionInliers inliers",
-        if (plates < 0) "matrículas: no" else "matrículas: $plates",
+        if (plates < 0) "matrículas: no" else
+            "matrículas: $plates + $plateZones zonas · $cars vehículos · búsqueda %.0f ms".format(plateSearchMs),
     )
 
     private fun smooth(old: Float, new: Float) = if (old == 0f) new else old + SMOOTHING * (new - old)

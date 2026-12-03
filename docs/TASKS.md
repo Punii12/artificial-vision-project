@@ -466,7 +466,44 @@ Cascadas: `haarcascade_frontalface_default.xml` (ventana de 24×24, 25 etapas, 2
 	- **Tapa lo mismo y da muchos menos FP fuera de la calle.** Los teclados siguen siendo lo más difícil. La época 27 daba 0,2 FP/imagen con ellos, pero con solo 15 imágenes sintéticas la diferencia es ruido. Las puntuaciones máximas con texto ya no pasan de ~0,4.
 	- El umbral se queda en 0,3. Si en el móvil siguen saliendo FP con el teclado, 0,4 los quitaría, a cambio de tapar el 93 % de las matrículas en vez del 95 % (el 78 % de las de < 40 px).
 	- Copiada a `assets/models/`; la APK la lleva.
-- [ ] [and] Probar en el POCO el modelo nuevo: falsos positivos con la pantalla, el teclado y libros; matrículas de coches de verdad; fps y la etapa "mat" del overlay. En el PC tarda 29 ms por fotograma. Como solo se ejecuta cada 5 fotogramas, ese fotograma irá más lento que los demás. Los tracks de matrícula nunca pasan a `VISIBLE`.
+- [x] [and] Probado en el POCO (2026-12-03): **seguía viendo matrículas donde no las había**, la máscara solo tapaba bien con el coche quieto, y los fps bajaban de 15. Decidido con el usuario rehacer la parte de matrículas en la rama `matriculas-coches`.
+
+### Rama `matriculas-coches`: vehículos → matrícula, en otro hilo, con flujo óptico (2026-12-03)
+
+Decidido con el usuario: NanoDet (opencv_zoo) para los vehículos, y zona probable solo en vehículos cercanos.
+
+- [x] [lab] `anon/nanodet.py`: *letterbox* y decodificación de NanoDet en NumPy (GFL: distancias como distribución sobre 0…7 pasos). `nanodet.onnx` va en `assets/`, en git como YuNet, con su licencia Apache 2.0. *Tests:* `test_nanodet.py` (8, con un caso compartido con la app).
+	- Su entrada es fija, 416×416 (lo pone el ONNX). Tarda 53–62 ms en el PC, unas 3,5 veces YuNet a 640 px: **no cabe en el bucle de cada fotograma**.
+- [x] [lab] `anon/plate_search.py`: recortes de los vehículos, zona probable y combinación. *Tests:* `test_plate_search.py` (6, compartidos con la app).
+- [x] [lab] Medido con `eval/plate_cars_eval.py` (fotograma de 640 px):
+
+	| | UC3M-LP test: tapadas (<40 · 40–60 · 60–100 · ≥100 px) | FP/imagen en la calle | FP/imagen en COCO sin vehículos | PC |
+	|---|---|---|---|---|
+	| CNN v2 sola, toda la imagen | 94,7 % (83 · 99 · 99 · 97) | 0,124 | 0,026 | 37 ms |
+	| **Vehículos → CNN en recortes ×1,5 (≤ 384 px) + imagen a 320 ≥ 0,5** | **97,1 % (93 · 99 · 99 · 99)** | **0,091** | **0,003** | ~108 ms |
+
+	- **Solo dentro de vehículos:** con NanoDet ≥ 0,2, el 98 % de las matrículas caen dentro de uno (≥ 0,3: 93 %). Fallan sobre todo los coches tan cercanos que llenan la imagen.
+	- **La imagen entera a 320 px, aceptando ≥ 0,5,** recupera esos coches cercanos (las ≥ 100 px, de 78 % a 99 %). El texto y los teclados no pasaban de 0,45.
+	- **Recortes:** ampliados ×1,5, las matrículas < 40 px pasan de 83 % a 93 %. Con un tope de 384 px de lado, los recortes bajan de 60 a 36 ms tapando un 0,5 % menos; con 320, 31 ms y 96,7 %.
+	- **Umbral de la CNN dentro de vehículos:** 0,3. Con 0,2 tapa un 0,2 % más con el doble de FP.
+	- **Zona probable:** en UC3M-LP no tapa ninguna matrícula más (en fotos fijas, si el coche está cerca, su matrícula se encuentra). Sale en 0,15 vehículos por imagen (1,8 % de la imagen) y en COCO, 0,01. Su papel es el vídeo: los fotogramas en que la matrícula sale movida.
+	- Dónde está la matrícula en su vehículo (UC3M-LP): centro x 0,18–0,86, y 0,42–0,88 (percentiles 5–95).
+- [x] [and] App:
+	- `NanoDet.kt` + `CarDetector.kt` (vehículos);
+	- `PlateSearch.kt` (combinación, Kotlin puro);
+	- `PlateFinder.kt` (vehículos → recortes → imagen reducida);
+	- `PlateWorker.kt` (su hilo);
+	- `PlateTracker.kt` (Kotlin puro) + `LkFlow.kt` (Lucas-Kanade con comprobación de ida y vuelta);
+	- en el `Pipeline`, sustituyen a la CNN cada 5 fotogramas.
+	- *Tests:* `NanoDetTest` (5), `PlateSearchTest` (6), `PlateTrackerTest` (10; flujos falsos: traslación, escala, flujo perdido, un punto rebelde, búsqueda atrasada…). 75 en total.
+	- En "Depuración": vehículos en azul, zonas en amarillo, "sin flujo n" en las matrículas que lo pierden, y lo que tarda cada búsqueda.
+- [ ] [and] **Probar en el POCO:**
+	- falsos positivos con pantalla, teclado y libros;
+	- coches aparcados, con el móvil quieto y moviéndolo;
+	- coches en marcha;
+	- fps, la etapa "mat" (lo que cuesta en el hilo de análisis) y "búsqueda … ms" (en su hilo).
+	- Si la búsqueda tarda mucho, ver R12 en `ARCHITECTURE.md`.
+- [ ] [lab] (Opcional) Lucas-Kanade en NumPy, frente a `cv2.calcOpticalFlowPyrLK`, como miniproyecto (tema 6).
 
 ---
 
