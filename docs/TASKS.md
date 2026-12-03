@@ -568,6 +568,26 @@ Decidido con el usuario: NanoDet (opencv_zoo) para los vehículos, y zona probab
 
 ---
 
+### Rama `caras-flujo`: detector de caras cada 3 fotogramas + flujo óptico (2026-12-03)
+
+Decidido con el usuario (N = 3): en el POCO, YuNet a 640 px tardaba ~60 ms de los ~71 de cada fotograma (~14 fps). Cambia CLAUDE.md §5.1 ("se detecta en cada fotograma").
+
+- [x] [and] `track/FlowBox.kt`: mover una caja con el flujo de sus puntos, sacado de `PlateTracker` para compartirlo.
+- [x] [and] `track/FaceFlow.kt`: relocalizador con Lucas-Kanade para `Tracker`, como la NCC.
+	- `Tracker.update` acepta `relocalizerMaxAge`: con el flujo, `FACE_FLOW_MAX_MISSES` = 6.
+- [x] [and] En el `Pipeline`:
+	- el gris, una vez por fotograma para caras y matrículas;
+	- fotograma clave cada `FACE_DETECT_EVERY` = 3, o si falló el flujo de alguna cara, o si no hay fotograma anterior;
+	- con flujo, la NCC no se usa.
+	- *Tests:* `FaceFlowTest` (6): sigue a sus puntos entre detecciones; si el flujo falla, pide detectar y va a velocidad constante; sin fotograma anterior; se borra tras 6 sin detector; puntos nuevos al detectarla; una cara nueva se tapa en su fotograma. 77 en total.
+- [x] [and] "Depuración": botón "Caras: detector cada 3 + flujo / en cada fotograma" (el de la NCC se desactiva con el flujo) y la línea de caras dice el modo.
+- [ ] [and] **Probar en el POCO:**
+	- fps y "det" con el flujo y sin él;
+	- si se notan tirones (los fotogramas clave siguen tardando ~70 ms);
+	- caras moviéndose, entrando en plano y girando la cabeza;
+	- máscaras "fantasma" al tapar la cara con la mano.
+- [ ] (Si hay tirones) El detector de caras en un hilo aparte, como las matrículas, trayendo sus detecciones al presente con el flujo.
+
 ## Hito 6 — (Opcional) Gesto de consentimiento ⛔ D4
 
 - [ ] MediaPipe Gesture Recognizer (`Open_Palm`).

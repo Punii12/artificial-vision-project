@@ -9,6 +9,7 @@ import dev.outis.geom.Geometry
 import dev.outis.render.FrameStats
 import dev.outis.render.Stage
 import dev.outis.track.CameraMotion
+import dev.outis.track.FaceFlow
 import dev.outis.track.LkFlow
 import dev.outis.track.NccRelocalizer
 import dev.outis.track.PlateTracker
@@ -22,8 +23,8 @@ import java.io.Closeable
  * El pipeline de Outis: un fotograma RGBA entra y sale anonimizado (en sitio).
  *
  * Si `process` lanza una excepción, ese fotograma NO debe mostrarse ni grabarse (principio 3).
- * Uso desde un solo hilo (el de análisis); `detector` y `detectLongSide` se pueden cambiar desde la interfaz
- * y se aplican en el siguiente fotograma.
+ * Uso desde un solo hilo (el de análisis); `detector`, `detectLongSide` y los modos se pueden cambiar desde la
+ * interfaz y se aplican en el siguiente fotograma.
  *
  * `plateWorker`: la búsqueda de matrículas en su hilo, o null si el modelo de la CNN no está en assets/models/
  * (entonces solo caras). Cerrar el Pipeline la detiene.
@@ -39,6 +40,14 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
 
     /** Trabaja en coordenadas del fotograma completo: cambiar `detectLongSide` no afecta a los tracks. */
     val tracker = Tracker()
+
+    /**
+     * Caras con flujo óptico: el detector solo cada FACE_DETECT_EVERY fotogramas, y entre medias cada cara se
+     * mueve con Lucas-Kanade (FaceFlow). Encendido por defecto; se apaga desde "Depuración" (detector en cada
+     * fotograma, como antes). Con él encendido, la NCC no se usa.
+     */
+    @Volatile
+    var useFaceFlow: Boolean = Config.FACE_USE_FLOW
 
     /** Tracker v2: relocalización por NCC de las caras que YuNet pierde. Apagado por defecto (v1); se enciende desde "Depuración". */
     @Volatile
@@ -65,8 +74,17 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
 
     private var frameIndex = 0L
     private val lk = LkFlow()
+
+    /** El fotograma en gris (para el flujo óptico de caras y matrículas) y el del fotograma anterior. */
     private val gray = Mat()
     private val prevGray = Mat()
+    private var hasPrevGray = false
+
+    private val faceFlow = FaceFlow()
+
+    /** El flujo de alguna cara falló en el fotograma anterior: el detector se ejecuta en este sin esperar. */
+    private var forceDetect = true
+    private var lastDetectedFaces = 0
 
     /** El gris del fotograma que está buscando (o acaba de buscar) PlateWorker. */
     private val searchedGray = Mat()
@@ -87,25 +105,38 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
         val frameW = rgba.cols()
         val frameH = rgba.rows()
         val det = Geometry.detectionSize(frameW, frameH, detectLongSide)
+        val flowOn = useFaceFlow
+        val worker = plateWorker
+        val platesOn = usePlates && worker != null
 
-        // 1. Imagen para el detector: reducida (si hace falta) y en BGR, que es lo que espera YuNet.
+        // 0. El gris, una vez para caras y matrículas. Hay flujo si hay fotograma anterior del mismo tamaño
+        //    (girar el móvil o cambiar de cámara lo cambia).
         var t = System.nanoTime()
-        if (det.width == frameW && det.height == frameH) {
-            Imgproc.cvtColor(rgba, bgr, Imgproc.COLOR_RGBA2BGR)
-        } else {
-            Imgproc.resize(rgba, small, Size(det.width.toDouble(), det.height.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
-            Imgproc.cvtColor(small, bgr, Imgproc.COLOR_RGBA2BGR)
+        val needGray = flowOn || platesOn
+        if (needGray) Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+        val flowReady = needGray && hasPrevGray && prevGray.size() == gray.size()
+
+        // 1. ¿Fotograma clave? Sin flujo de caras, todos. Con él, 1 de cada FACE_DETECT_EVERY, y también si el
+        //    flujo de alguna cara falló en el anterior o no hay fotograma anterior (fail-closed).
+        val keyframe = !flowOn || forceDetect || !flowReady || frameIndex % Config.FACE_DETECT_EVERY == 0L
+
+        // 2. Imagen para el detector (reducida si hace falta, en BGR) y detección, solo en los fotogramas clave.
+        if (keyframe) {
+            if (det.width == frameW && det.height == frameH) {
+                Imgproc.cvtColor(rgba, bgr, Imgproc.COLOR_RGBA2BGR)
+            } else {
+                Imgproc.resize(rgba, small, Size(det.width.toDouble(), det.height.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+                Imgproc.cvtColor(small, bgr, Imgproc.COLOR_RGBA2BGR)
+            }
         }
         t = stats.mark(Stage.PREPARE, t)
-
-        // 2. Detección en CADA fotograma (saltarse fotogramas dejaría caras sin tapar).
-        val detections = detector.detect(bgr)
+        val detections = if (keyframe) detector.detect(bgr) else emptyList()
+        if (keyframe) lastDetectedFaces = detections.size
         t = stats.mark(Stage.DETECT, t)
 
         // 3. Tracker. La única transformación entre la detección y el fotograma es el cambio de escala.
-        //    Con NCC (v2), los tracks que YuNet no encuentra se buscan por su plantilla. Va ANTES de pixelar:
-        //    las plantillas y la búsqueda necesitan la cara, no la máscara. Las plantillas solo viven en
-        //    memoria, mientras existe su track.
+        //    El flujo y la NCC van ANTES de pixelar: necesitan la cara, no la máscara. Sus puntos y plantillas
+        //    solo viven en memoria, mientras existe su track.
         val sx = frameW.toFloat() / det.width
         val sy = frameH.toFloat() / det.height
         val boxes = detections.map { it.box.scaled(sx, sy) }
@@ -120,24 +151,41 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
         }
         t = stats.mark(Stage.MOTION, t)
 
-        // 3b. El tracker, con la NCC (v2) y el movimiento de la cámara (v3) si están encendidos.
-        val cover = if (useNcc) {
-            ncc.prepare(rgba)
-            tracker.update(boxes, motion, ncc).also { ncc.updateTemplates(tracker.tracks) }
-        } else {
-            ncc.clear()
-            tracker.update(boxes, motion)
+        // 3b. El tracker: con flujo óptico (por defecto), con NCC (v2) o solo (v1); y con el movimiento de la
+        //     cámara (v3) si está encendido.
+        val cover = when {
+            flowOn -> {
+                ncc.clear()
+                faceFlow.begin(if (flowReady) lk.between(prevGray, gray) else null)
+                tracker.update(boxes, motion, Config.FACE_FLOW_MAX_MISSES, faceFlow).also {
+                    faceFlow.end(tracker.tracks, lk.corners(gray))
+                    forceDetect = faceFlow.failed
+                }
+            }
+            useNcc -> {
+                faceFlow.clear()
+                forceDetect = true      // al volver al flujo, las caras aún no tienen puntos
+                ncc.prepare(rgba)
+                tracker.update(boxes, motion, relocalizer = ncc).also { ncc.updateTemplates(tracker.tracks) }
+            }
+            else -> {
+                faceFlow.clear()
+                forceDetect = true
+                ncc.clear()
+                tracker.update(boxes, motion)
+            }
         }
         t = stats.mark(Stage.TRACK, t)
 
         // 3c. Matrículas: el flujo óptico mueve las máscaras en cada fotograma, y las búsquedas (en otro hilo)
         //     las crean y las corrigen. Va antes de pixelar las caras: la búsqueda recibe el fotograma sin tocar.
-        val worker = plateWorker
-        val plateCover = if (usePlates && worker != null) trackPlates(worker, rgba, stats) else {
+        val plateCover = if (platesOn && worker != null) trackPlates(worker, rgba, flowReady, stats) else {
             resetPlates()
             emptyList()
         }
         frameIndex++
+        if (needGray) gray.copyTo(prevGray)
+        hasPrevGray = needGray
         t = stats.mark(Stage.PLATES, t)
         // Fail-closed: si la búsqueda de matrículas falla, no se pinta el fotograma (principio 3).
         platesFailure?.let { throw IllegalStateException("La búsqueda de matrículas ha fallado", it) }
@@ -150,25 +198,22 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
         }
         stats.mark(Stage.PIXELATE, t)
 
-        stats.faces = detections.size
+        stats.faces = lastDetectedFaces
+        stats.faceFlow = flowOn
+        stats.keyframe = keyframe
         stats.tracks = tracker.tracks.size
         stats.lostTracks = tracker.tracks.count { it.isLost }
         stats.nccTracks = tracker.tracks.count { it.isRelocalized }
         stats.motionInliers = if (useCameraMotion) cameraMotion.lastInliers else -1
-        stats.plates = if (usePlates && worker != null) plateTracker.tracks.size else -1
+        stats.plates = if (platesOn) plateTracker.tracks.size else -1
         stats.detectSize = det
     }
 
-    /** Un fotograma de matrículas (ARCHITECTURE §3.7). Devuelve lo que hay que tapar. */
-    private fun trackPlates(worker: PlateWorker, rgba: Mat, stats: FrameStats): List<Box> {
-        Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+    /** Un fotograma de matrículas (ARCHITECTURE §3.7), con `gray` ya calculado. Devuelve lo que hay que tapar. */
+    private fun trackPlates(worker: PlateWorker, rgba: Mat, flowReady: Boolean, stats: FrameStats): List<Box> {
         // 1. Cada máscara se mueve con el flujo desde el fotograma anterior. En el primero, o si ha cambiado el
         //    tamaño (se ha girado el móvil o cambiado de cámara), se empieza de cero.
-        if (!prevGray.empty() && prevGray.size() == gray.size()) {
-            plateTracker.step(lk.between(prevGray, gray), lk.corners(gray))
-        } else {
-            plateTracker.clear()
-        }
+        if (flowReady) plateTracker.step(lk.between(prevGray, gray), lk.corners(gray)) else plateTracker.clear()
         // 2. Si ha acabado una búsqueda, lo hallado se trae (con el flujo) desde su fotograma hasta este.
         val result = try {
             worker.poll()
@@ -192,13 +237,11 @@ class Pipeline(detector: FaceDetector, private val plateWorker: PlateWorker?) : 
         if (frameIndex - lastSearchDone >= Config.PLATE_SEARCH_REST && worker.offer(rgba, frameIndex)) {
             gray.copyTo(searchedGray)
         }
-        gray.copyTo(prevGray)
         return plateTracker.covers()
     }
 
     private fun resetPlates() {
         plateTracker.clear()
-        prevGray.release()
         lastCars = emptyList()
         platesFailure = null
         platesSince = frameIndex + 1

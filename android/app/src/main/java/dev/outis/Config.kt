@@ -241,6 +241,29 @@ object Config {
      */
     const val TRACK_VELOCITY_SMOOTHING = 0.5f
 
+    // --- Caras: YuNet cada pocos fotogramas + flujo óptico (rama caras-flujo; ARCHITECTURE §3.5d) ---
+
+    /**
+     * Encendido por defecto (decidido con el usuario el 2026-12-03): YuNet a 640 px costaba ~60 ms por
+     * fotograma en el POCO, el 85 % del tiempo, y la app iba a ~14 fps. Entre detecciones, cada cara se mueve
+     * con el flujo óptico (FaceFlow). Se puede apagar desde "Depuración" (YuNet en cada fotograma).
+     */
+    const val FACE_USE_FLOW = true
+
+    /**
+     * YuNet se ejecuta en 1 de cada 3 fotogramas (decidido con el usuario el 2026-12-03). Una cara que entra en
+     * plano puede tardar hasta 2 fotogramas en taparse. Si el flujo de alguna cara falla, YuNet se ejecuta en el
+     * siguiente fotograma sin esperar (fail-closed).
+     */
+    const val FACE_DETECT_EVERY = 3
+
+    /**
+     * Fotogramas sin YuNet que aguanta una cara que el flujo sigue encontrando: 2 × FACE_DETECT_EVERY, así que
+     * tolera una detección fallida y se borra en la segunda. Mucho menos que con la NCC (24): las máscaras que
+     * se van detrás de otra cosa ("fantasma") molestaban.
+     */
+    const val FACE_FLOW_MAX_MISSES = 6
+
     // --- Tracker v2: relocalización por NCC (CLAUDE.md §5.2, ARCHITECTURE §3.5b) ---
 
     /**

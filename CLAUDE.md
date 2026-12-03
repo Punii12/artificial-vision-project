@@ -59,7 +59,8 @@ Proyecto personal (hobby), inspirado en un proyecto de Visión Artificial de 3.�
 ```
 CameraX ImageAnalysis (YUV 640×480, KEEP_ONLY_LATEST)
   └─► rotar/espejar → RGBA (salida) + BGR reducido (detección)
-        ├─► caras, en CADA fotograma: YuNet (por defecto) | modo clásico: Haar ∪ HOG+SVM propio
+        ├─► caras, cada 3 fotogramas: YuNet (por defecto) | modo clásico: Haar ∪ HOG+SVM propio;
+        │   entre medias, flujo óptico (Lucas-Kanade) sobre cada cara
         └─► matrículas, en otro hilo: CNN propia (vehículos + matrículas en una pasada); entre búsquedas, flujo óptico
   ▼
 [tracker] v1: asociación por IoU + persistencia fail-closed a velocidad constante
@@ -96,7 +97,11 @@ Todo ocurre en el mismo sistema de coordenadas: se rota **antes** de detectar. E
 	- La entrada es BGR a la resolución de detección (`setInputSize`).
 	- Devuelve, por cada cara, la caja, 5 puntos (ojos, nariz y comisuras de la boca) y una puntuación.
 	- El umbral de puntuación va **bajo** para priorizar el recall. Se calibra con datos, partiendo de ~0,5 (los ejemplos de OpenCV usan 0,9). NMS con IoU 0,3.
-- **Se detecta en cada fotograma.** Si faltan fps, primero se baja la resolución de detección. Saltarse fotogramas crearía fugas entre detecciones, así que eso solo se hace preguntando antes.
+- **Se detecta cada 3 fotogramas, y entre medias cada cara se sigue con flujo óptico** (decidido con el usuario el 2026-12-03, rama `caras-flujo`). Antes se detectaba en cada fotograma, pero YuNet a 640 px se comía el 85 % del tiempo (~14 fps en el POCO).
+	- **El precio:** una cara que entra en plano puede tardar hasta 2 fotogramas en taparse.
+	- **Fail-closed:** si el flujo de alguna cara falla, se detecta en el fotograma siguiente sin esperar.
+	- Desde "Depuración" se puede volver a detectar en cada fotograma, para comparar.
+	- Detectar con menos frecuencia todavía, o saltarse fotogramas de otra forma, solo preguntando antes.
 - **Modo clásico** (es una demostración; en la interfaz se indica que deja escapar más caras):
 	- Cascadas Haar frontal y de perfil, y la de perfil también sobre la imagen espejada, porque solo detecta un lado. `scaleFactor` 1,1–1,2 y `minNeighbors` 2–3.
 	- ∪ HOG+SVM propio: ventana de 64×64, celdas de 8×8, bloques de 2×2 y 9 bins, con *hard negative mining*. Se exporta como `[w…, b]` para `HOGDescriptor.setSVMDetector`.
@@ -113,6 +118,11 @@ Todo ocurre en el mismo sistema de coordenadas: se rota **antes** de detectar. E
 	- Se acepta si NCC ≥ 0,5. La plantilla se actualiza cada pocos fotogramas, y solo con detecciones de YuNet, para que no derive.
 	- Mientras la NCC encuentre la cara, el track sigue vivo hasta `TRACK_NCC_MAX_AGE` (24 fotogramas, ≈ 1 s) sin YuNet. Si deja de encontrarla, se borra a los `MAX_AGE` como en el v1 (decidido con el usuario el 2026-12-02).
 	- **Apagado por defecto** (`TRACK_USE_NCC`). Al probarlo, la máscara seguía a otros objetos cuando la cara desaparecía. Se puede encender desde "Depuración" para compararlo.
+- **Flujo óptico (por defecto, rama `caras-flujo`):**
+	- Cada track sigue hasta 20 esquinas dentro de su caja con Lucas-Kanade, con comprobación de ida y vuelta. Es la misma pieza que las matrículas.
+	- Mueve las caras en los fotogramas sin detector, y también las que el detector pierde.
+	- Aguanta `FACE_FLOW_MAX_MISSES` (6) fotogramas sin detección, es decir, una detección fallida. Mucho menos que la NCC, para evitar máscaras "fantasma".
+	- Sustituye a la NCC (que sigue disponible con el flujo apagado).
 - **v3 (homografía):**
 	- ORB + RANSAC entre fotogramas consecutivos, usando solo puntos fuera de las cajas.
 	- El centro del track se predice con H_t. Si hay pocos inliers, se usa la identidad.

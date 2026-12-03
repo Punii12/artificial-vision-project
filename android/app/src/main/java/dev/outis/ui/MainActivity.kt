@@ -272,9 +272,11 @@ class MainActivity : ComponentActivity() {
      */
     private fun debugOverlay(pipeline: Pipeline): DebugOverlay {
         val tracker = pipeline.tracker
+        val flow = pipeline.useFaceFlow
         val boxes = tracker.tracks.map { t ->
             val (label, state) = when {
                 !t.isLost -> "#${t.id}" to TrackState.DETECTED
+                t.isRelocalized && flow -> "#${t.id} flujo ${t.misses}/${Config.FACE_FLOW_MAX_MISSES}" to TrackState.RELOCALIZED
                 t.isRelocalized -> "#${t.id} NCC ${t.misses}/${Config.TRACK_NCC_MAX_AGE}" to TrackState.RELOCALIZED
                 else -> "#${t.id} perdido ${t.sinceMeasured}/${Config.TRACK_MAX_AGE}" to TrackState.PREDICTED
             }
@@ -339,6 +341,17 @@ class MainActivity : ComponentActivity() {
             binding.thresholdBar.isEnabled = !classic   // el umbral es de YuNet
         }
 
+        // Caras: detector cada FACE_DETECT_EVERY fotogramas + flujo óptico (por defecto), o en cada fotograma.
+        // Con el flujo, la NCC no se usa: su botón se desactiva.
+        binding.faceFlowMode.text = faceFlowLabel(Config.FACE_USE_FLOW)
+        binding.trackerMode.isEnabled = !Config.FACE_USE_FLOW
+        binding.faceFlowMode.setOnClickListener {
+            val p = pipeline ?: return@setOnClickListener
+            p.useFaceFlow = !p.useFaceFlow
+            binding.faceFlowMode.text = faceFlowLabel(p.useFaceFlow)
+            binding.trackerMode.isEnabled = !p.useFaceFlow
+        }
+
         // NCC (tracker v2) sí/no, para comparar en directo. Por defecto, no (Config.TRACK_USE_NCC).
         binding.trackerMode.text = getString(if (Config.TRACK_USE_NCC) R.string.tracker_v2 else R.string.tracker_v1)
         binding.trackerMode.setOnClickListener {
@@ -366,6 +379,9 @@ class MainActivity : ComponentActivity() {
                 getString(if (p.useCameraMotion) R.string.camera_motion_on else R.string.camera_motion_off)
         }
     }
+
+    private fun faceFlowLabel(on: Boolean): String =
+        if (on) getString(R.string.face_flow_on, Config.FACE_DETECT_EVERY) else getString(R.string.face_flow_off)
 
     private fun showStatus(text: String) {
         binding.status.text = text

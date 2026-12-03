@@ -33,6 +33,7 @@ tapar = (todas las detecciones de este fotograma, estén asociadas a un track o 
 
 - Una detección se tapa **en el mismo fotograma** en que aparece, sin esperar a crear ni asociar su track.
 - Un track perdido sigue tapado durante `MAX_AGE`. Su caja sigue moviéndose a la velocidad que traía la cara, sin cambiar de tamaño, para cubrirla aunque se haya movido.
+- Con el flujo óptico (§3.5d), el detector solo se ejecuta 1 de cada 3 fotogramas. En los demás, todos los tracks están "sin detección" y se tapan donde los lleva el flujo; un track que el flujo no encuentra se tapa a velocidad constante, como arriba.
 - Toda caja se amplía `ANON_MARGIN` antes de pixelar.
 - Mientras no existan el gesto ni la lista blanca, ningún track llega a `VISIBLE`, de modo que se tapa todo.
 
@@ -107,7 +108,8 @@ geom/        Box (con iou), IntRect, IntSize, Geometry (Kotlin puro; gemelo de l
              Homography (Kotlin puro; map ≡ lab/anon/orb_homography.py::apply_homography)
 track/       Track, Tracker, Relocalizer, greedyIouMatch, nccSearchRect (Kotlin puro),
              NccRelocalizer (v2, OpenCV), CameraMotion (v3: ORB + RANSAC, OpenCV),
-             PlateTracker (matrículas con flujo óptico, Kotlin puro), LkFlow (Lucas-Kanade, OpenCV)
+             PlateTracker (matrículas con flujo óptico) y FaceFlow (caras con flujo óptico) (Kotlin puro),
+             FlowBox (mover una caja con sus puntos, Kotlin puro), LkFlow (Lucas-Kanade, OpenCV)
 anonymize/   Pixelator
 render/      FrameBitmap (Mat → Bitmap, uno por fotograma), SurfaceRenderer (dibuja el fotograma y el overlay),
              FrameStats (fps y ms por etapa), DebugOverlay
@@ -223,6 +225,34 @@ por fotograma, antes del tracker:
 - **Solo se mueve el centro**, como dice `CLAUDE.md` §5.2. El tamaño de la caja no cambia aunque la cámara se acerque.
 - **Coste:** ORB + emparejamiento + RANSAC en 320 px, en la etapa "cam" del overlay. La línea "cámara: N inliers" dice cuántos puntos respaldan la H.
 - **Lo de cada parte:** ORB y RANSAC son de OpenCV (CLAUDE.md §9). La máscara, el ratio test, la plausibilidad, aplicar H y la vuelta a la identidad están en `lab/anon/orb_homography.py`, comprobados con homografías conocidas.
+
+### 3.5d Caras con flujo óptico: detector cada 3 fotogramas (rama `caras-flujo`, 2026-12-03)
+
+```
+cada fotograma:  gris (compartido con las matrículas)
+  ¿fotograma clave? = índice % FACE_DETECT_EVERY == 0, o falló el flujo de alguna cara en el anterior,
+                      o no hay fotograma anterior del mismo tamaño
+  clave:     YuNet (o Haar) → detecciones
+  no clave:  sin detecciones
+  Tracker.update(detecciones, relocalizador = FaceFlow):
+    las detecciones se asocian como siempre; cada track sin detección se mueve con el flujo de sus puntos
+    (FaceFlow.find); si el flujo falla, velocidad constante (v1) y se pide un fotograma clave
+  FaceFlow.end: puntos nuevos (goodFeaturesToTrack) en la caja de cada cara detectada, o si le quedan pocos
+```
+
+- **Por qué:** con el trabajo de matrículas en su hilo, el cuello de botella pasó a ser YuNet. "det" tardaba ~60 ms de los ~71 de cada fotograma (14 fps en el POCO).
+- **Decidido con el usuario (2026-12-03), con N = 3.** CLAUDE.md §5.1 decía "se detecta en cada fotograma". El precio es que una cara que entra en plano puede tardar hasta 2 fotogramas en taparse.
+- **Relocalizador:** el tracker ya sabía pedir a la NCC (v2) dónde estaba una cara que YuNet no veía. `FaceFlow` hace lo mismo con Lucas-Kanade: la misma pieza (`LkFlow`, y `FlowBox` para mover la caja) que las matrículas. Mueve las caras en los fotogramas sin detector, y también las que el detector pierde.
+- **Fail-closed:**
+	- si el flujo falla en alguna cara, el fotograma siguiente es clave, y esa cara sigue a velocidad constante mientras tanto;
+	- una cara que el detector deja de ver aguanta `FACE_FLOW_MAX_MISSES` = 6 fotogramas (una detección fallida) y se borra.
+	- Con la NCC eran 24, y sus máscaras se iban detrás de otras cosas cuando la cara desaparecía.
+- **Coste:** el gris (~0,5 ms, compartido con las matrículas), Lucas-Kanade sobre unos 20 puntos por cara y, en los fotogramas clave, el detector. Los fotogramas clave siguen tardando lo de antes (~70 ms en el POCO) y los demás, muy poco, así que el ritmo no es uniforme. Si se notan tirones, el siguiente paso sería pasar también el detector a un hilo aparte, como las matrículas.
+- **En "Depuración":**
+	- botón "Caras: detector cada 3 + flujo / en cada fotograma";
+	- con el flujo, el botón de la NCC se desactiva;
+	- las caras seguidas por flujo salen en cian ("#id flujo m/6");
+	- "det" es la media por fotograma, contando los que no son clave.
 
 ### 3.6 Grabación (decidido en el H3)
 
