@@ -34,6 +34,9 @@ class FaceFlow(
 
     private var flow: PointFlow? = null
 
+    /** Los puntos de los tracks de `prepare`, ya llevados a este fotograma (todos con una sola llamada). */
+    private val tracked = HashMap<Int, FloatArray>()
+
     /** En este fotograma, algún track no se ha podido seguir con el flujo: conviene ejecutar YuNet en el siguiente. */
     var failed = false
         private set
@@ -41,7 +44,17 @@ class FaceFlow(
     /** Empieza un fotograma: `flow` lleva puntos del anterior a este, o null si no hay anterior (o cambió su tamaño). */
     fun begin(flow: PointFlow?) {
         this.flow = flow
+        tracked.clear()
         failed = false
+    }
+
+    /** Los puntos de todos los tracks por los que va a preguntar el tracker, con UNA llamada al flujo (`trackAll`). */
+    override fun prepare(trackIds: List<Int>) {
+        tracked.clear()
+        val f = flow ?: return
+        val ids = trackIds.filter { points[it]?.isNotEmpty() == true }
+        val after = f.trackAll(ids.map { points.getValue(it) })
+        for ((k, id) in ids.withIndex()) tracked[id] = after[k]
     }
 
     override fun find(trackId: Int, predicted: Box): Box? {
@@ -52,7 +65,9 @@ class FaceFlow(
             failed = true
             return null
         }
-        val moved = FlowBox.move(box, pts, f.track(pts), minPoints, maxScaleStep)
+        // Sin `prepare` (no pasa con Tracker), de uno en uno.
+        val after = tracked.remove(trackId) ?: f.track(pts)
+        val moved = FlowBox.move(box, pts, after, minPoints, maxScaleStep)
         if (moved == null) {
             failed = true
             points.remove(trackId)
@@ -81,6 +96,7 @@ class FaceFlow(
     fun clear() {
         points.clear()
         boxes.clear()
+        tracked.clear()
         flow = null
         failed = false
     }

@@ -13,6 +13,28 @@ fun interface PointFlow {
     fun track(points: FloatArray): FloatArray
 }
 
+/**
+ * Varios grupos de puntos (los de cada cara o matrícula) con UNA sola llamada a `track`, y el resultado partido
+ * igual. Con LkFlow, cada llamada construye las pirámides de los dos fotogramas enteros (ida y vuelta): una
+ * llamada por cara costaba eso N veces, y con muchas caras el fotograma se iba a cientos de ms. Cada punto se
+ * sigue por separado, así que el resultado es el mismo que de uno en uno. Si `track` devolviera otro número de
+ * puntos, todos se dan por perdidos (fail-closed).
+ */
+fun PointFlow.trackAll(groups: List<FloatArray>): List<FloatArray> {
+    val total = groups.sumOf { it.size }
+    if (total == 0) return groups.map { FloatArray(0) }
+    val all = FloatArray(total)
+    var o = 0
+    for (g in groups) {
+        g.copyInto(all, o)
+        o += g.size
+    }
+    val moved = track(all)
+    if (moved.size != total) return groups.map { FloatArray(it.size) { Float.NaN } }
+    o = 0
+    return groups.map { g -> moved.copyOfRange(o, o + g.size).also { o += g.size } }
+}
+
 /** Esquinas (x0, y0, …) dentro de una caja de un fotograma, como mucho `max`. */
 fun interface CornerFinder {
     fun find(box: Box, max: Int): FloatArray
@@ -77,8 +99,9 @@ class PlateTracker(
      * este (para reponer los puntos que se pierden).
      */
     fun step(flow: PointFlow, corners: CornerFinder) {
-        for (track in live) {
-            val moved = if (track.pointCount > 0) moveBox(track.box, track.points, flow.track(track.points)) else null
+        val after = flow.trackAll(live.map { it.points })   // todas las matrículas, en una llamada
+        for ((i, track) in live.withIndex()) {
+            val moved = if (track.pointCount > 0) moveBox(track.box, track.points, after[i]) else null
             if (moved != null) {
                 track.box = moved.box
                 track.points = moved.points
@@ -99,9 +122,10 @@ class PlateTracker(
      * Llamar después de `step` en el mismo fotograma.
      */
     fun detected(hits: List<PlateHit>, forward: PointFlow, cornersThen: CornerFinder, cornersNow: CornerFinder) {
-        val boxes = hits.map { hit ->
-            val pts = cornersThen.find(hit.box, maxPoints)
-            moveBox(hit.box, pts, forward.track(pts))?.box ?: hit.box.expanded(forwardFailMargin)
+        val before = hits.map { cornersThen.find(it.box, maxPoints) }
+        val after = forward.trackAll(before)
+        val boxes = hits.mapIndexed { i, hit ->
+            moveBox(hit.box, before[i], after[i])?.box ?: hit.box.expanded(forwardFailMargin)
         }
         val match = greedyIouMatch(live.map { it.box }, boxes, iouMin)
         val taken = BooleanArray(boxes.size)

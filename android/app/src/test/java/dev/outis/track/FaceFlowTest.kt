@@ -112,4 +112,27 @@ class FaceFlowTest {
         assertEquals(2, cover.size)
         assertTrue(cover.any { it.x < other.x && it.right > other.right })
     }
+    @Test
+    fun `con varias caras, una sola llamada al flujo por fotograma, y cada una sigue a sus puntos`() {
+        val faces = List(6) { Box(20f + 100f * it, 100f, 60f, 60f) }
+        frame(faces, null)
+        var calls = 0
+        val counted = PointFlow { p -> calls++; translation(7f, 3f).track(p) }
+        frame(emptyList(), counted)
+        assertEquals(1, calls)
+        assertEquals(faces.size, tracker.tracks.size)
+        for ((t, f) in tracker.tracks.zip(faces)) assertBox(f.copy(x = f.x + 7f, y = f.y + 3f), t.box)
+        assertFalse(flow.failed)
+    }
+
+    @Test
+    fun `en un fotograma clave solo se sigue a las que el detector no ve`() {
+        val a = Box(20f, 100f, 60f, 60f)
+        val b = Box(300f, 100f, 60f, 60f)
+        frame(listOf(a, b), null)
+        var points = 0
+        val counted = PointFlow { p -> points += p.size / 2; translation(0f).track(p) }
+        frame(listOf(a), counted)                     // b, sin detección: solo sus 9 puntos
+        assertEquals(9, points)
+    }
 }

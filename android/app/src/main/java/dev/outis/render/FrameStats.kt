@@ -30,9 +30,18 @@ class FrameStats {
     /** Caras que detectó YuNet en el último fotograma clave. */
     var faces = 0
 
-    /** Caras con flujo óptico (YuNet cada FACE_DETECT_EVERY fotogramas) y si este fotograma lo ha sido. */
+    /**
+     * Caras con flujo óptico (YuNet cada FACE_DETECT_EVERY fotogramas) y si este fotograma lo ha sido. En cuántos
+     * fotogramas se ejecuta YuNet de verdad (suavizado): si el flujo de alguna cara falla, también en el siguiente,
+     * así que con muchas caras puede acercarse al 100 %.
+     */
     var faceFlow = false
     var keyframe = true
+        set(value) {
+            field = value
+            keyframeShare += SMOOTHING * ((if (value) 1f else 0f) - keyframeShare)
+        }
+    private var keyframeShare = 1f
 
     /** Caras destapadas con consentimiento (gesto o lista blanca) en este fotograma. */
     var visibleFaces = 0
@@ -80,7 +89,8 @@ class FrameStats {
         Stage.entries.joinToString(" · ") { "${it.label} %.1f".format(stageMs[it.ordinal]) } + " ms",
         "$faces caras · det ${detectSize.width}×${detectSize.height} · " +
             (if (classic) "clásico (Haar)" else "YuNet, umbral %.2f".format(threshold)) +
-            (if (faceFlow) " · cada ${Config.FACE_DETECT_EVERY} + flujo" else " · cada fotograma"),
+            (if (faceFlow) " · cada ${Config.FACE_DETECT_EVERY} + flujo (YuNet en el %.0f %%)".format(100 * keyframeShare)
+            else " · cada fotograma"),
         "$tracks tracks · $visibleFaces destapadas · $lostTracks sin detección ($nccTracks seguidos por ${if (faceFlow) "flujo" else "NCC"})",
         if (motionInliers < 0) "cámara: no" else "cámara: $motionInliers inliers",
         "consentimiento: hilo %.0f ms · manos: %s".format(consentMs, palmsOn ?: "-"),

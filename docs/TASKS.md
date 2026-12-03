@@ -606,6 +606,9 @@ Decidido con el usuario (N = 3): en el POCO, YuNet a 640 px tardaba ~60 ms de lo
 	- caras moviéndose, entrando en plano y girando la cabeza;
 	- máscaras "fantasma" al tapar la cara con la mano.
 - [ ] (Si hay tirones) El detector de caras en un hilo aparte, como las matrículas, trayendo sus detecciones al presente con el flujo.
+- [x] **Con varias caras, 2 fps en el POCO** (2026-12-03). Causa encontrada: una llamada a Lucas-Kanade (ida y vuelta) por cara y por matrícula, y cada una reconstruye las pirámides de los dos fotogramas enteros. Ahora, una sola llamada por fotograma para todas las caras (`Relocalizer.prepare`) y otra para todas las matrículas (`PointFlow.trackAll`). En el PC, con 20 caras: 78 ms → 15 ms. *Tests:* 4 nuevos (una llamada con varias caras y con varias matrículas; en un fotograma clave, solo las no detectadas; `trackAll`). 116 en total.
+	- El overlay dice en qué porcentaje de fotogramas se ejecuta YuNet: con muchas caras, si el flujo de alguna falla, el siguiente fotograma es clave.
+- [ ] [and] **Probar en el POCO con varias caras:** fps, la línea de etapas (sobre todo "trk" y "det") y "YuNet en el N %". Si "det" sigue alto porque YuNet va casi siempre, decidir con el usuario si se relaja el fotograma clave forzado (CLAUDE.md §5.1 pide preguntar).
 
 ## Hito 6 — (Opcional) Gesto de consentimiento (rama `consentimiento`, 2026-12-03)
 

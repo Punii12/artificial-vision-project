@@ -143,4 +143,23 @@ class PlateTrackerTest {
         assertBox(plate, t.tracks[0].box)
         assertBox(other, t.tracks[1].box)
     }
+    @Test
+    fun `varias matriculas se siguen con una sola llamada al flujo`() {
+        val plates = List(4) { Box(50f + 120f * it, 200f, 60f, 15f) }
+        val t = PlateTracker().also { it.detected(plates.map(::hit), translation(0f, 0f), grid, grid) }
+        var calls = 0
+        t.step(PointFlow { p -> calls++; translation(5f, -2f).track(p) }, grid)
+        assertEquals(1, calls)
+        for ((track, p) in t.tracks.zip(plates)) assertBox(p.copy(x = p.x + 5f, y = p.y - 2f), track.box)
+    }
+
+    @Test
+    fun `trackAll parte el resultado por grupos, y si no cuadra los da por perdidos`() {
+        val groups = listOf(floatArrayOf(1f, 2f), FloatArray(0), floatArrayOf(3f, 4f, 5f, 6f))
+        val moved = translation(10f, 20f).trackAll(groups)
+        assertEquals(listOf(listOf(11f, 22f), emptyList(), listOf(13f, 24f, 15f, 26f)), moved.map { it.toList() })
+        val broken = PointFlow { FloatArray(2) }.trackAll(groups)
+        assertEquals(listOf(2, 0, 4), broken.map { it.size })
+        assertTrue(broken.all { g -> g.all { it.isNaN() } })
+    }
 }

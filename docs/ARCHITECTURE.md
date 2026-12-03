@@ -248,6 +248,8 @@ cada fotograma:  gris (compartido con las matrículas)
 	- una cara que el detector deja de ver aguanta `FACE_FLOW_MAX_MISSES` = 6 fotogramas (una detección fallida) y se borra.
 	- Con la NCC eran 24, y sus máscaras se iban detrás de otras cosas cuando la cara desaparecía.
 - **Coste:** el gris (~0,5 ms, compartido con las matrículas), Lucas-Kanade sobre unos 20 puntos por cara y, en los fotogramas clave, el detector. Los fotogramas clave siguen tardando lo de antes (~70 ms en el POCO) y los demás, muy poco, así que el ritmo no es uniforme. Si se notan tirones, el siguiente paso sería pasar también el detector a un hilo aparte, como las matrículas.
+- **Una sola llamada a Lucas-Kanade por fotograma para todas las caras** (`Relocalizer.prepare` + `PointFlow.trackAll`, 2026-12-03). Al principio era una por cara, y cada una reconstruye las pirámides de los dos fotogramas enteros, de ida y de vuelta. En el POCO, con varias caras, la app bajaba a 2 fps. En el PC (un hilo, 640×480), ida y vuelta: 3,1 ms por cara → con 20 caras, 78 ms por separado frente a 15 ms juntas (~2,6 ms fijos + ~0,025 ms por punto). El resultado es el mismo: cada punto se sigue por separado. Las matrículas, igual.
+- **Con muchas caras, YuNet se ejecuta en casi todos los fotogramas:** basta con que el flujo de una falle para que el siguiente sea clave (fail-closed). El overlay dice en qué porcentaje de fotogramas se ejecuta ("YuNet en el N %").
 - **En "Depuración":**
 	- botón "Caras: detector cada 3 + flujo / en cada fotograma";
 	- con el flujo, el botón de la NCC se desactiva;
@@ -401,6 +403,7 @@ hilo de búsqueda (PlateWorker), ~55 ms en el PC:
 - **Seguimiento con flujo óptico en cada fotograma (`PlateTracker` + `LkFlow`).** Las matrículas son rígidas, planas y con mucha textura, justo lo que necesita Lucas-Kanade (no como las caras con la NCC).
 	- Cada track sigue hasta `FLOW_MAX_POINTS` esquinas (`goodFeaturesToTrack`) dentro de su caja. Su caja se mueve con la mediana de sus desplazamientos y escala con la mediana de cómo cambian las distancias entre parejas de puntos (acotada a ×1,15 por fotograma).
 	- **Comprobación de ida y vuelta:** cada punto se sigue hacia delante y de vuelta, y si no vuelve a menos de 1,5 px de donde salió, se tira. Así se descartan los que se enganchan al fondo.
+	- Todas las matrículas, en una sola llamada al flujo por fotograma (`PointFlow.trackAll`), como las caras (§3.5d).
 	- **Una búsqueda llega con retraso:** es de un fotograma anterior. Sus cajas se traen hasta el actual con el mismo flujo, desde el gris de aquel fotograma. Después se asocian a los tracks por IoU.
 	- **Fail-closed:**
 		- sin flujo, la máscara se queda y crece un 10 % por fotograma (hasta +60 %), y el track se borra tras 15 fotogramas;

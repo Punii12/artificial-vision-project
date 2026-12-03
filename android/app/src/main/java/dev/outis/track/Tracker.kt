@@ -86,6 +86,12 @@ private val Box.centerY: Float get() = y + h / 2
 fun interface Relocalizer {
     /** Dónde está ahora el track `trackId`, buscando cerca de `predicted` (coordenadas del fotograma), o null. */
     fun find(trackId: Int, predicted: Box): Box?
+
+    /**
+     * Antes de los `find` de un fotograma, los tracks por los que se va a preguntar: así se pueden buscar todos
+     * de una vez (FaceFlow: una sola llamada al flujo óptico para todas las caras).
+     */
+    fun prepare(trackIds: List<Int>) {}
 }
 
 /**
@@ -150,6 +156,7 @@ class Tracker(
         val match = greedyIouMatch(predicted, detections, iouMin)
         val taken = BooleanArray(detections.size)
         val ids = IntArray(detections.size)
+        relocalizer?.prepare(live.indices.filter { match[it] < 0 }.map { live[it].id })
         for ((i, track) in live.withIndex()) {
             track.age++
             val d = match[i]
