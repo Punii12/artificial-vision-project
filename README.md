@@ -1,6 +1,6 @@
 # Outis
 
-**Outis** (Οὖτις, "Nadie") es una app Android que anonimiza en tiempo real las caras que capta la cámara del móvil: toda cara detectada se pixela antes de llegar a la pantalla.
+**Outis** (Οὖτις, "Nadie") es una app Android que anonimiza en tiempo real las caras y las matrículas que capta la cámara del móvil: toda cara o matrícula detectada se pixela antes de llegar a la pantalla.
 
 Es un proyecto personal. Por defecto usa un detector moderno (**YuNet**, una CNN accesible desde OpenCV). Los métodos clásicos de visión por computador (Viola-Jones, HOG+SVM, NCC, ORB+RANSAC…) se implementan desde cero en `lab/` para aprender y compararlos con YuNet.
 
@@ -139,3 +139,51 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 	- **YuNet** (`face_detection_yunet_2023mar.onnx`, de [opencv_zoo](https://github.com/opencv/opencv_zoo), licencia MIT);
 	- **cascadas Haar** de OpenCV (`cascades/haarcascade_frontalface_default.xml` y `haarcascade_profileface.xml`, licencia Intel tipo BSD dentro del XML).
 - `lab/tests/test_haar.py` tiene un test opcional con caras reales: pon imágenes en `data/caras/` (fuera de git) y comprobará que el Viola-Jones en NumPy da lo mismo que OpenCV.
+
+### Dataset de matrículas: UC3M-LP
+
+Las matrículas (hito 5) se prueban y entrenan con **UC3M-LP**, de la Universidad Carlos III de Madrid: 1975 fotos con 2547 matrículas españolas. Licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+> Ramajo-Ballester, Á., Armingol Moreno, J. M., de la Escalera Hueso, A. "Dual license plate recognition and visual features encoding for vehicle identification". *Robotics and Autonomous Systems* 172, 104608 (2024). https://doi.org/10.1016/j.robot.2023.104608
+
+Para tenerlo en `data/uc3m-lp/` (fuera de git; son matrículas reales):
+
+1. Descarga `UC3M-LP.zip` (4,5 GB) de [Zenodo](https://zenodo.org/records/17152029). Su MD5 es `496e3b5e66b78d231f71d85c0e5e11a3`.
+2. Genera la versión compacta: imágenes a 1280 px, anotaciones y recortes de las matrículas, unos 380 MB:
+
+   ```powershell
+   .venv\Scripts\python -I -X utf8 lab\train\prepare_uc3m_lp.py C:\ruta\UC3M-LP.zip
+   ```
+
+3. Borra el zip.
+
+Con eso:
+
+```powershell
+.venv\Scripts\python -I -X utf8 lab\eval\plate_recall.py         # cuántas matrículas encuentran las candidatas
+.venv\Scripts\python -I -X utf8 lab\train\train_plate_svm.py     # entrena el HOG+SVM → models\plate_hog_svm.json (~11 min)
+.venv\Scripts\python -I -X utf8 lab\eval\plate_detect.py         # mide ese detector en las fotos de test
+```
+
+La app no usa el HOG+SVM, sino una **CNN pequeña propia** (CenterNet sobre MobileNetV3-small), que tapa muchas más matrículas con muchos menos falsos positivos. Para entrenarla hace falta PyTorch (ver `lab/requirements.txt`).
+
+Además, necesita **negativos**, fotos sin matrículas, para no confundir el texto y los teclados con matrículas. Salen de **COCO val2017** (Lin et al., "Microsoft COCO: Common Objects in Context", ECCV 2014). Las anotaciones tienen licencia CC BY 4.0, y las fotos son de Flickr, cada una con la suya ([condiciones](https://cocodataset.org/#termsofuse)).
+
+1. Descarga [`val2017.zip`](http://images.cocodataset.org/zips/val2017.zip) (778 MB; MD5 `442b8da7639aecaf257c1dceb8ba8c80`) y [`annotations_trainval2017.zip`](http://images.cocodataset.org/annotations/annotations_trainval2017.zip) (241 MB; MD5 `f4bbac642086de4f52a3fdda2de5fa2c`). El servidor de COCO no tiene un certificado HTTPS válido, así que se baja por HTTP y se comprueba el MD5.
+2. Quédate con las fotos sin vehículos. Unos 630 MB en `data/coco-neg/`, fuera de git porque tienen caras reales:
+
+   ```powershell
+   .venv\Scripts\python -I -X utf8 lab\train\prepare_coco_negatives.py C:\ruta\val2017.zip C:\ruta\annotations_trainval2017.zip
+   ```
+
+3. Borra los zips.
+
+Con eso:
+
+```powershell
+.venv\Scripts\python -I -X utf8 lab\train\plate_cnn.py           # entrena → models\plate_cnn.pt (~1 h en CPU; si se corta: --resume)
+.venv\Scripts\python -I -X utf8 lab\export\export_plate_cnn.py   # → models\plate_cnn.onnx, comprobando que OpenCV da lo mismo
+.venv\Scripts\python -I -X utf8 lab\eval\plate_cnn_eval.py       # mide la CNN en las fotos de test
+```
+
+Después, copia `models\plate_cnn.onnx` a `android\app\src\main\assets\models\` (fuera de git) y recompila. Sin ese fichero, la app funciona igual pero solo tapa caras, y lo avisa al abrirse.

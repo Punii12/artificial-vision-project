@@ -28,6 +28,7 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
     }
     private val trackPaint = boxPaint(Color.GREEN)
     private val nccPaint = boxPaint(Color.CYAN)
+    private val platePaint = boxPaint(Color.MAGENTA)
     private val lostPaint = boxPaint(LOST_COLOR)
 
     init {
@@ -89,6 +90,7 @@ class SurfaceRenderer(private val holder: SurfaceHolder) : SurfaceHolder.Callbac
                 TrackState.DETECTED -> trackPaint
                 TrackState.RELOCALIZED -> nccPaint
                 TrackState.PREDICTED -> lostPaint
+                TrackState.PLATE -> platePaint
             }
             canvas.drawRect(left, top, dst.left + b.box.right * sx, dst.top + b.box.bottom * sy, paint)
             canvas.drawText(b.label, left + LABEL_INSET_PX, top + TEXT_SIZE_PX, textPaint)

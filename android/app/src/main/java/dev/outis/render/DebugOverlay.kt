@@ -18,6 +18,9 @@ enum class TrackState {
 
     /** Ni YuNet ni la NCC: posición predicha a velocidad constante (naranja). */
     PREDICTED,
+
+    /** Una matrícula (magenta), detectada o mantenida por su tracker. */
+    PLATE,
 }
 
 /** Caja en coordenadas del fotograma. */

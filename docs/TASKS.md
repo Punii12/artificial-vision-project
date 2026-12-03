@@ -20,8 +20,15 @@ Leyenda: **[and]** Android · **[lab]** Python · **[datos]** grabar u obtener d
 - Negativas: parches de fondo de WIDER FACE fuera de las cajas.
 Se decide al llegar al H4b.
 
-**D3. Datos de matrículas** · bloquea el H5
-Fotos propias de coches aparcados, o un dataset público. Las matrículas son datos personales, así que solo pueden ir en `data/`.
+**D3. Datos de matrículas** · ✅ resuelta (2026-12-03)
+**UC3M-LP** (Universidad Carlos III de Madrid): 1975 fotos con 2547 matrículas españolas, anotadas (polígono y caracteres); 362 de noche.
+- Licencia CC BY 4.0 ([Zenodo](https://zenodo.org/records/17152029), DOI 10.21950/OS5W4Z); hay que citar el artículo (está en el README).
+- El zip (4,5 GB, fotos de 20 Mpx; MD5 `496e3b5e66b78d231f71d85c0e5e11a3`) se procesó con `lab/train/prepare_uc3m_lp.py` y se borró. Queda `data/uc3m-lp/` (378 MB, fuera de git):
+	- imágenes a 1280 px;
+	- `annotations.json`, con caja, polígono, tipo, luz y texto;
+	- `plates_112x24.npz`, los 2547 recortes en gris.
+- Para regenerarlo, se vuelve a descargar y se repite el script.
+- *Ojo:* el propio dataset tapa algunos caracteres de cada matrícula con un recuadro gris liso (los `*` de `lp_id`). Puede afectar al SVM de HOG, porque los positivos tienen zonas sin bordes. Hay que medirlo al entrenar.
 
 **D4. ¿Gesto y lista blanca?** · H6 y H7
 Decidir más adelante si se hacen o se descartan.
@@ -259,12 +266,19 @@ Cascadas: `haarcascade_frontalface_default.xml` (ventana de 24×24, 25 etapas, 2
 		- quitar o alternar el perfil, o buscar solo alrededor de los tracks. Estas dos últimas tocan el principio 2, así que hay que decidirlas antes.
 
 **4b. HOG+SVM propio** ⛔ D2
-- [ ] [lab] `hog.py` en NumPy:
+
+> **Pendiente:** el tag `h4` (2026-12-02) se creó sin el 4b. `hog.py` y su test de equivalencia no necesitan datos, y se harán al llegar a la verificación de matrículas del H5, que usa el mismo HOG. El entrenamiento del SVM de caras sigue bloqueado por D2.
+
+- [x] [lab] `hog.py` en NumPy (hecho en el H5, que usa el mismo HOG para matrículas):
 	- gradiente [−1, 0, 1], sin signo, 9 bins;
 	- interpolación trilineal;
 	- celdas de 8×8, bloques de 2×2 con paso 8;
 	- ventana gaussiana y L2-Hys (0,2).
-- [ ] [lab] Test de equivalencia con `cv2.HOGDescriptor((64,64),(16,16),(8,8),(8,8),9)`. Si no cuadra, plan B (ARCHITECTURE R6).
+- [x] [lab] Test de equivalencia (`test_hog.py`): con 64×64 (caras) y 112×24 (matrículas), diferencia máxima < 1e-3 frente a `cv2.HOGDescriptor`. Medido con recortes reales: 3·10⁻⁴; viene del `atan2` aproximado de OpenCV. No hace falta el plan B (R6).
+	- Detalles de OpenCV que hubo que copiar:
+		- la gaussiana se centra en `i − alto/2` (sin +0,5);
+		- la primera normalización es 1/(‖v‖ + 0,1·36);
+		- los bloques, y las celdas dentro de cada bloque, van por columnas.
 - [ ] [lab] `train_face_svm.py`: `LinearSVC` con *hard negative mining*. Exportar a `face_hog_svm.json`, con el test de que la puntuación coincide.
 - [ ] [and] `HogFaceDetector` (`setSVMDetector`) y `ClassicFaceDetector` = Haar ∪ HOG + NMS.
 
@@ -346,14 +360,113 @@ Cascadas: `haarcascade_frontalface_default.xml` (ventana de 24×24, 25 etapas, 2
 
 ---
 
-## Hito 5 — Matrículas ⛔ D3
+## Hito 5 — Matrículas
 
-- [ ] [lab] Candidatas:
-	- Sobel en x, Otsu y cierre morfológico, en NumPy y verificados con cv2;
-	- contornos filtrados por relación de aspecto (3–6:1) y por área.
-- [ ] [lab] Comprobar cuántas matrículas salen como candidatas, y si basta con 320×240.
-- [ ] [lab] HOG+SVM con ventana de 112×24, entrenamiento y exportación.
-- [ ] [and] `PlateDetector` cada M = 5 fotogramas. Los tracks de matrícula nunca pasan a `VISIBLE`.
+- [x] [lab] Candidatas (`lab/anon/plates.py`), con las piezas a mano en NumPy e iguales que OpenCV:
+	- `filters.py` (Sobel en x ≡ `cv2.Sobel` + `convertScaleAbs`);
+	- `threshold.py` (Otsu ≡ `cv2.threshold` + `THRESH_OTSU`, el mismo bucle);
+	- `morphology.py` (dilatación, erosión, cierre y apertura con rectángulo ≡ `cv2`);
+	- `components.py` (componentes conexas por tramos con union-find ≡ `cv2.connectedComponentsWithStats`). Dan la misma caja que el rectángulo de cada contorno exterior, y se usan en lugar de trazar contornos.
+	- Pipeline: Sobel x → Otsu → cierre 17×3 → **apertura 9×5** → componentes con proporción **2–8** y área entre el 0,1 % y el 10 % de la imagen.
+	- *Tests* (`test_plates.py`, 32): cada pieza frente a OpenCV, y matrículas sintéticas de tres tamaños.
+- [x] [lab] Medido con `lab/eval/plate_recall.py` en las 491 matrículas de test (IoU ≥ 0,5):
+
+	| Pipeline | 640 px | 320 px |
+	|---|---|---|
+	| Sobel → Otsu → cierre → proporción 3–6 (el de `CLAUDE.md`) | 28 % | 17 % |
+	| + apertura 9×5 y proporción 2–8 | **48 %** (5,3 candidatas/imagen, 47 ms en NumPy) | 29 % |
+
+	- **320 px no basta.** El diagnóstico a 640 px con el primer pipeline:
+		- el **55 % de las matrículas se fundían** con otros bordes (rejilla, faros, parachoques) en una mancha mucho mayor, y por eso se añade la apertura;
+		- un 8 % caían por la proporción (~2,4:1, más altas de lo esperado);
+		- el resto, manchas partidas o inexistentes.
+	- Probado en 500 imágenes de entrenamiento:
+		- **varias escalas** (320 + 640 + 960 px) llegan al **54 %**, con 15 candidatas por imagen;
+		- un umbral local en vez de Otsu, ~44 %;
+		- suavizar antes de Sobel empeora.
+	- Con la apertura, una matrícula muy grande se parte por el hueco entre números y letras; a menor escala sale entera (test sintético). Es la misma razón por la que ayudan las varias escalas.
+	- **Conclusión:** las candidatas clásicas se quedan en torno a la mitad de las matrículas. El método de manual (Sobel + Otsu + cierre) supone primeros planos de un solo coche, y UC3M-LP son escenas con varios coches y fondo.
+	- **Decidido (2026-12-03), opción B:** usar el HOG+SVM como detector de ventana deslizante en toda la imagen, sin depender de las candidatas. Las candidatas quedan como ejercicio.
+- [x] [lab] HOG+SVM con ventana de 112×24 (`lab/train/train_plate_svm.py`):
+	- positivos: los 2056 recortes de entrenamiento;
+	- negativos: 15 800 al azar, de 0,5 a 3 veces la ventana y con IoU < 0,3, más 15 800 difíciles en 2 rondas de *hard negative mining* con `cv2.HOGDescriptor` (el mismo detector que la app);
+	- `LinearSVC` (C = 0,01, clases equilibradas). 11 minutos.
+	- Exportado a `models/plate_hog_svm.json` con la geometría dentro. `test_plate_model.py` comprueba que la puntuación con nuestro HOG coincide con `cv2.HOGDescriptor.detect`.
+	- En entrenamiento: el 92 % de los positivos y el 7,5 % de los negativos puntúan ≥ 0. Mucho fondo se parece a una matrícula.
+- [x] [lab] Medido como detector de ventana deslizante (`lab/eval/plate_detect.py`) en las 491 matrículas de test. "Detectada" es IoU ≥ 0,5:
+
+	| Modo, umbral | Ancho a 640 px: <40 · 40–60 · 60–100 · ≥100 | FP/imagen | PC |
+	|---|---|---|---|
+	| 640, 0 | 0 % · 0 % · 20 % · 84 % | 5 | 30 ms |
+	| 640 ×2, 0 | 5 % · 62 % · 78 % · 87 % | 13,5 | 155 ms |
+	| 640 ×2, 0,5 | 0 % · 28 % · 56 % · 72 % | 0,2 | 155 ms |
+	| 1280, 0 | 4 % · 68 % · 78 % · 83 % | 13 | 216 ms |
+
+	- **A 640 px, que es lo que ve el móvil, la ventana de 112 px no cabe en la mayoría de matrículas** (mediana: 55 px). Hay que ampliar ×2, a costa de unas 5 veces más tiempo.
+	- **No hay un buen punto de trabajo.** Con umbral 0 se detecta el 78–87 % de las matrículas legibles (≥ 60 px), pero con 13 falsos positivos por imagen, que serían 13 recuadros pixelados de más. Con 0,5 bajan a 0,2, pero solo se detecta el 56–72 %.
+	- Las de < 40 px no se detectan, pero tampoco se pueden leer.
+	- *Ojo:* "tapadas" (≥ 90 % de la matrícula dentro de alguna máscara) sale alto con umbrales bajos solo porque los falsos positivos lo tapan todo. Hay que leerlo junto a los FP/imagen.
+	- **Pendiente de decidir** (2026-12-03): mejorar el HOG+SVM, pasar a una CNN pequeña o replantearlo (ver el resumen de ese día).
+- **Decidido (2026-12-03): CNN propia pequeña**, como prevé `CLAUDE.md` si lo clásico no basta: un CenterNet sobre MobileNetV3-small (torchvision, BSD), entrenado con UC3M-LP. El HOG+SVM y las candidatas quedan como la parte clásica, para comparar.
+- [x] [lab] Piezas:
+	- `anon/centernet.py`: mapas objetivo y decodificación; su gemelo en la app es `CenterNet.kt`;
+	- `train/plate_cnn.py`: red y entrenamiento, con aumentos que incluyen recuadros grises para que no aprenda el tapado del dataset;
+	- `export/export_plate_cnn.py`: ONNX, con la comprobación de que OpenCV DNN = PyTorch (diferencia ~1e-7, en apaisado y en vertical);
+	- `eval/plate_cnn_eval.py`: las mismas métricas que el HOG+SVM.
+	- *Tests:* `test_centernet.py` (6) y `test_plate_cnn.py` (6).
+	- Instalado en el `.venv`: torch 2.15 y torchvision 0.29 (CPU), y `onnx`.
+- [x] [and] Parte de la app, lista y compilada (54 tests):
+	- `detect/CenterNet.kt` (Kotlin puro, caso compartido con `lab/`);
+	- `detect/PlateDetector.kt` (OpenCV DNN);
+	- en el `Pipeline`, matrículas cada `PLATE_DETECT_EVERY` = 5 fotogramas con su propio `Tracker` (`PLATE_TRACK_MAX_AGE` = 10), pixeladas como las caras;
+	- en "Depuración", recuadros magenta y el botón "Matrículas: sí/no".
+	- **Si falta `assets/models/plate_cnn.onnx`, la app arranca solo con caras y avisa** ("Sin modelo de matrículas").
+- [x] [lab] Entrenada (`lab/train/plate_cnn.py`, 2026-12-03):
+	- 40 épocas de ~80 s en el PC (8 hilos, recortes de 384×288, la primera etapa congelada). 1422 imágenes para entrenar y 158 para validar.
+	- La mejor validación es la de la época 36 (pérdida 0,648), que es la que se exporta. Las últimas épocas ya no mejoraban.
+	- Guarda el estado completo en cada época (`models/plate_cnn_last.pt`). Si se corta, se sigue con `--resume` y las mismas `--epochs`. Con la tapa cerrada, el portátil suspende el proceso y sigue al abrirlo; con batería, Windows lo limita a ~2 núcleos.
+	- Exportada a `models/plate_cnn.onnx` (4 MB). OpenCV DNN y PyTorch difieren en 6e-6.
+- [x] [lab] Medida con `lab/eval/plate_cnn_eval.py` en las mismas 491 matrículas de test que el HOG+SVM:
+
+	| Modelo, fotograma, umbral | Detectadas (IoU ≥ 0,5), ancho a 640 px: <40 · 40–60 · 60–100 · ≥100 | Tapadas | FP/imagen | PC |
+	|---|---|---|---|---|
+	| HOG+SVM, 640 ×2, 0 | 5 % · 62 % · 78 % · 87 % | — | 13,5 | 155 ms |
+	| HOG+SVM, 640 ×2, 0,5 | 0 % · 28 % · 56 % · 72 % | — | 0,2 | 155 ms |
+	| CNN, 640, 0,2 | 89 % · 100 % · 100 % · 99 % (97 %) | 95 % | 0,36 | 29 ms |
+	| **CNN, 640, 0,3** | **88 % · 100 % · 99 % · 99 % (97 %)** | **95 %** | **0,16** | 29 ms |
+	| CNN, 640, 0,5 | 73 % · 91 % · 91 % · 95 % (87 %) | 86 % | 0,04 | 29 ms |
+	| CNN, 480, 0,3 | 72 % · 99 % · 99 % · 99 % (92 %) | 91 % | 0,14 | 17 ms |
+
+	- **La CNN gana en todo:** detecta casi todas las matrículas legibles (≥ 40 px), y con un falso positivo cada 6 imágenes en vez de 13 por imagen. Además, es 5 veces más rápida que el HOG+SVM a ×2.
+	- **Umbral: se queda en 0,3** (`PLATE_CNN_THRESHOLD`, igual en `lab/` y en la app). Bajarlo a 0,2 no tapa más matrículas y duplica los FP; subirlo a 0,5 pierde un 10 %. Ya estaba en 0,3 antes de medir; test solo lo confirma.
+	- **Lo que más cuesta son las de < 40 px** (83 % tapadas). A 480 px caen al 70 %, así que la app detecta a 640.
+- [x] [and] Primera prueba en el POCO (2026-12-03):
+	- **Se cerraba al arrancar:** `JNI DETECTED ERROR … can't call int java.util.ArrayList.size() on instance of java.util.Arrays$ArrayList`. El JNI de OpenCV (`Net.forward(List<Mat>, List<String>)`) exige un `java.util.ArrayList` de verdad, y el `listOf()` de Kotlin no lo es. Corregido con `arrayListOf()`. Los tests no lo pueden cazar, porque solo pasa con el OpenCV nativo del móvil.
+	- **Falsos positivos sin parar:** enfocando a la pantalla del ordenador, sin ningún coche, creó 54 tracks de matrícula en 20 s. UC3M-LP solo tiene calles con coches, así que la red nunca había visto una escena sin matrículas, y el texto y los teclados se le parecen.
+		- Reproducido en el PC con texto sintético: teclados, 3,9 FP/imagen con umbral 0,3; código y documentos, 0,1–0,3.
+		- **Subir el umbral no sirve:** con 0,7 ya no hay FP, pero se escapa casi la mitad de las matrículas (tapadas: 55 %).
+		- En fotos de COCO sin vehículos daba 0,11 FP/imagen, y 0,20 en las que tienen texto. La pantalla vista con la cámara es más difícil que eso.
+- [x] [lab] **Reentrenada con negativos de COCO (v2, 2026-12-03)**, decidido con el usuario. El modelo anterior queda en `models/plate_cnn_v1.*`.
+	- `lab/train/prepare_coco_negatives.py`: de COCO val2017, las fotos sin coches, motos, autobuses ni camiones, ni semáforos, señales de stop, parquímetros o bocas de riego (calles con coches sin anotar). Salen 3458 para entrenar y 610 para test, en `data/coco-neg/` (630 MB, fuera de git).
+	- `plate_cnn.py`: en cada época, 469 negativos distintos, un tercio de las fotos de UC3M-LP (`PLATE_CNN_NEG_RATIO`). Los que tienen texto probable salen 3× más (`PLATE_CNN_NEG_TEXT_WEIGHT`). La validación incluye 345 negativos, y cada época dice cuántos tienen algún pico ≥ 0,3.
+	- `plate_cnn_eval.py` mide además los FP/imagen en los negativos de test, en total y en los que tienen texto.
+	- *Tests:* `test_plate_cnn.py` (+4) y `test_coco_negatives.py` (3).
+	- 40 épocas de ~95 s (unos 65 min, enchufado). La mejor validación es la de la época 36 (0,668); en validación, solo 3 de 345 negativos tienen algún pico ≥ 0,3.
+	- Medida con umbral 0,3 y fotograma de 640 px:
+
+		| | v1 (solo UC3M-LP) | **v2 (+ COCO)** |
+		|---|---|---|
+		| UC3M-LP test: tapadas, ancho <40 · 40–60 · 60–100 · ≥100 | 95 % (83 · 100 · 99 · 99) | **95 % (83 · 99 · 99 · 97)** |
+		| UC3M-LP test: FP/imagen (calle) | 0,16 | **0,12** |
+		| COCO test sin vehículos: FP/imagen (fotos con alguno) | 0,11 (10 %) | **0,03 (3 %)** |
+		| COCO test, solo las fotos con texto | 0,20 | **0,01** |
+		| Teclados sintéticos (15 imágenes) | 3,9 | **0,8** |
+		| Código y documentos sintéticos | 0,1–0,3 | 0–0,1 |
+
+	- **Tapa lo mismo y da muchos menos FP fuera de la calle.** Los teclados siguen siendo lo más difícil. La época 27 daba 0,2 FP/imagen con ellos, pero con solo 15 imágenes sintéticas la diferencia es ruido. Las puntuaciones máximas con texto ya no pasan de ~0,4.
+	- El umbral se queda en 0,3. Si en el móvil siguen saliendo FP con el teclado, 0,4 los quitaría, a cambio de tapar el 93 % de las matrículas en vez del 95 % (el 78 % de las de < 40 px).
+	- Copiada a `assets/models/`; la APK la lleva.
+- [ ] [and] Probar en el POCO el modelo nuevo: falsos positivos con la pantalla, el teclado y libros; matrículas de coches de verdad; fps y la etapa "mat" del overlay. En el PC tarda 29 ms por fotograma. Como solo se ejecuta cada 5 fotogramas, ese fotograma irá más lento que los demás. Los tracks de matrícula nunca pasan a `VISIBLE`.
 
 ---
 

@@ -2,6 +2,7 @@ package dev.outis
 
 import dev.outis.anonymize.Pixelator
 import dev.outis.detect.FaceDetector
+import dev.outis.detect.PlateDetector
 import dev.outis.geom.Geometry
 import dev.outis.render.FrameStats
 import dev.outis.render.Stage
@@ -18,8 +19,10 @@ import org.opencv.imgproc.Imgproc
  * Si `process` lanza una excepción, ese fotograma NO debe mostrarse ni grabarse (principio 3).
  * Uso desde un solo hilo (el de análisis); `detector` y `detectLongSide` se pueden cambiar desde la interfaz
  * y se aplican en el siguiente fotograma.
+ *
+ * `plateDetector`: la CNN de matrículas, o null si su modelo no está en assets/models/ (entonces solo caras).
  */
-class Pipeline(detector: FaceDetector) {
+class Pipeline(detector: FaceDetector, private val plateDetector: PlateDetector?) {
 
     /** YuNet o el modo clásico (HaarFaceDetector). */
     @Volatile
@@ -39,6 +42,18 @@ class Pipeline(detector: FaceDetector) {
     @Volatile
     var useCameraMotion: Boolean = Config.TRACK_USE_CAMERA_MOTION
 
+    /** Matrículas (CLAUDE.md §5.3). Se pueden apagar desde "Depuración". */
+    @Volatile
+    var usePlates: Boolean = plateDetector != null
+
+    /**
+     * Tracker de matrículas, aparte del de caras. Como se detectan cada PLATE_DETECT_EVERY fotogramas, entre medias
+     * las mantiene tapadas (perdidas, a velocidad constante); aguanta PLATE_TRACK_MAX_AGE sin detección.
+     * Las matrículas nunca se destapan (no hay VISIBLE para ellas).
+     */
+    val plateTracker = Tracker(maxAge = Config.PLATE_TRACK_MAX_AGE, anonMargin = Config.PLATE_ANON_MARGIN)
+
+    private var frameIndex = 0L
     private val ncc = NccRelocalizer()
     private val cameraMotion = CameraMotion()
     private val pixelator = Pixelator()
@@ -92,9 +107,17 @@ class Pipeline(detector: FaceDetector) {
         }
         t = stats.mark(Stage.TRACK, t)
 
-        // 4. Se tapa lo que dice el tracker: las detecciones de este fotograma ∪ los tracks perdidos
+        // 3c. Matrículas: la CNN cada PLATE_DETECT_EVERY fotogramas (CLAUDE.md §5.3); entre medias, su tracker las
+        //     mantiene tapadas. Va antes de pixelar las caras: la red ve el fotograma sin tocar.
+        val detectPlates = usePlates && frameIndex % Config.PLATE_DETECT_EVERY == 0L
+        val plates = if (detectPlates) plateDetector?.detect(rgba)?.map { it.box }.orEmpty() else emptyList()
+        val plateCover = plateTracker.update(plates)
+        frameIndex++
+        t = stats.mark(Stage.PLATES, t)
+
+        // 4. Se tapa lo que dicen los trackers: las detecciones de este fotograma ∪ los tracks perdidos
         //    que siguen vivos, con el margen ya aplicado (ARCHITECTURE §2).
-        for (box in cover) {
+        for (box in cover + plateCover) {
             val rect = box.toPixelRect(frameW, frameH)
             if (rect != null) pixelator.pixelate(rgba, rect)
         }
@@ -105,6 +128,7 @@ class Pipeline(detector: FaceDetector) {
         stats.lostTracks = tracker.tracks.count { it.isLost }
         stats.nccTracks = tracker.tracks.count { it.isRelocalized }
         stats.motionInliers = if (useCameraMotion) cameraMotion.lastInliers else -1
+        stats.plates = if (usePlates && plateDetector != null) plateTracker.tracks.size else -1
         stats.detectSize = det
     }
 }

@@ -8,6 +8,12 @@ scikit-image>=0.25
 scikit-learn>=1.6
 matplotlib>=3.9
 
+# CNN de matrículas (H5): PyTorch para entrenar y exportar a ONNX. Versión CPU (~1 GB instalada):
+#   .venv\Scripts\python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+torch>=2.5
+torchvision>=0.20
+onnx                # para exportar la red a ONNX (lab/export/export_plate_cnn.py)
+
 pytest>=8.3
 ipykernel          # notebooks desde VS Code
 nbstripout         # quita las salidas de los notebooks antes de llegar a git

@@ -72,6 +72,30 @@ object Config {
     /** |h31|, |h32| máximos (en la imagen de MOTION_LONG_SIDE): más perspectiva sería un error de RANSAC. */
     const val MOTION_MAX_PERSPECTIVE = 0.002
 
+    // --- Matrículas: CNN propia, CenterNet sobre MobileNetV3-small (CLAUDE.md §5.3, ARCHITECTURE §3.8) ---
+    // Entrenada en lab/ con UC3M-LP. Los que también están en lab/anon/config.py se llaman igual (test).
+
+    /** Exportado por lab/export/export_plate_cnn.py y copiado a assets/models/ (fuera de git). */
+    const val PLATE_CNN_ASSET = "models/plate_cnn.onnx"
+
+    /** Paso de la rejilla de salida de la red (px). */
+    const val PLATE_CNN_STRIDE = 8
+
+    /** Pico mínimo del heatmap para aceptar una matrícula (calibrado en lab/eval/plate_cnn_eval.py). */
+    const val PLATE_CNN_THRESHOLD = 0.3f
+
+    /** Como mucho, estas matrículas por fotograma (las de más puntuación). */
+    const val PLATE_CNN_MAX_DETECTIONS = 20
+
+    /** Las matrículas se buscan cada M fotogramas (CLAUDE.md §5.3); entre medias, las mantiene su tracker. */
+    const val PLATE_DETECT_EVERY = 5
+
+    /** Fotogramas sin detección que aguanta un track de matrícula: 2 × M, así tolera que falle una búsqueda. */
+    const val PLATE_TRACK_MAX_AGE = 10
+
+    /** Margen de la máscara de una matrícula, como ANON_MARGIN para las caras. */
+    const val PLATE_ANON_MARGIN = 0.15f
+
     // --- Modo clásico (demo): Viola-Jones (CLAUDE.md §5.1) ---
 
     const val HAAR_FRONTAL_ASSET = "cascades/haarcascade_frontalface_default.xml"

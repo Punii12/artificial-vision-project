@@ -26,6 +26,7 @@ import dev.outis.camera.DeviceRotation
 import dev.outis.camera.FrameConverter
 import dev.outis.databinding.ActivityMainBinding
 import dev.outis.detect.HaarFaceDetector
+import dev.outis.detect.PlateDetector
 import dev.outis.detect.YuNetFaceDetector
 import dev.outis.geom.IntSize
 import dev.outis.record.Recorder
@@ -115,7 +116,15 @@ class MainActivity : ComponentActivity() {
             Assets.copyToFiles(this, Config.HAAR_FRONTAL_ASSET).absolutePath,
             Assets.copyToFiles(this, Config.HAAR_PROFILE_ASSET).absolutePath,
         )
-        pipeline = Pipeline(yunet)
+        // El modelo de matrículas no va en git (se exporta desde lab/): si falta, solo se tapan caras, y se avisa.
+        val plates = try {
+            PlateDetector(Assets.copyToFiles(this, Config.PLATE_CNN_ASSET).absolutePath)
+        } catch (e: Exception) {
+            Log.w(TAG, "Sin modelo de matrículas (${Config.PLATE_CNN_ASSET})", e)
+            toast(R.string.plates_missing)
+            null
+        }
+        pipeline = Pipeline(yunet, plates)
         camera = CameraController(this, this, analysisExecutor, ::analyze) { e ->
             Log.e(TAG, "Error de cámara", e)
             showStatus(getString(R.string.camera_error))
@@ -266,7 +275,8 @@ class MainActivity : ComponentActivity() {
             }
             DebugBox(tracker.coverBox(t), label, state)
         }
-        return DebugOverlay(stats.lines(), boxes)
+        val plates = pipeline.plateTracker.let { pt -> pt.tracks.map { DebugBox(pt.coverBox(it), "M#${it.id}", TrackState.PLATE) } }
+        return DebugOverlay(stats.lines(), boxes + plates)
     }
 
     private fun setupControls(yunet: YuNetFaceDetector) {
@@ -330,6 +340,15 @@ class MainActivity : ComponentActivity() {
         // Movimiento de cámara (tracker v3) sí/no. Por defecto, no (Config.TRACK_USE_CAMERA_MOTION).
         binding.cameraMotionMode.text =
             getString(if (Config.TRACK_USE_CAMERA_MOTION) R.string.camera_motion_on else R.string.camera_motion_off)
+        // Matrículas sí/no (solo si su modelo está en assets/models/).
+        binding.platesMode.isVisible = pipeline?.usePlates == true
+        binding.platesMode.text = getString(R.string.plates_on)
+        binding.platesMode.setOnClickListener {
+            val p = pipeline ?: return@setOnClickListener
+            p.usePlates = !p.usePlates
+            binding.platesMode.text = getString(if (p.usePlates) R.string.plates_on else R.string.plates_off)
+        }
+
         binding.cameraMotionMode.setOnClickListener {
             val p = pipeline ?: return@setOnClickListener
             p.useCameraMotion = !p.useCameraMotion

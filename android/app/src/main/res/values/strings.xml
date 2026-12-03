@@ -14,6 +14,9 @@
     <string name="tracker_v1">NCC (tracker v2): no</string>
     <string name="camera_motion_on">Movimiento de cámara (v3): sí</string>
     <string name="camera_motion_off">Movimiento de cámara (v3): no</string>
+    <string name="plates_on">Matrículas: sí</string>
+    <string name="plates_off">Matrículas: no</string>
+    <string name="plates_missing">Sin modelo de matrículas: solo se tapan caras</string>
     <string name="record_start">Grabar</string>
     <string name="record_stop">Parar</string>
     <string name="record_indicator">● REC %s</string>

@@ -9,12 +9,12 @@ Complementa `CLAUDE.md` con lo que la especificación no fija: cómo encajan la 
 ```
           lab/ (Python, PC)                                    android/ (Kotlin, móvil)
  ┌───────────────────────────────┐                   ┌──────────────────────────────────────────┐
- │ anon/      primitivas NumPy   │                   │ Pipeline.kt  ← el único pipeline completo │
+ │ anon/      primitivas NumPy   │                   │ Pipeline.kt  ← el único pipeline completo│
  │            + tests vs OpenCV  │                   │   detect/  YuNet | clásico (Haar ∪ HOG)  │
- │ train/     SVM (HOG)          │──► models/ ──────►│   track/   v1 IoU · v2 NCC · v3 ORB      │
- │ export/    → JSON             │   (assets/models) │   anonymize/  render/  record/           │
- │ explore/   YuNet en el PC     │                   │                                          │
- │ eval/      (opcional)         │◄── JSON de cajas ─│ (opcional) modo "procesar vídeo"          │
+ │ train/     SVM (HOG) · CNN    │──► models/ ──────►│            matrículas: CNN propia (ONNX) │
+ │ export/    → JSON · ONNX      │   (assets/models) │   track/   v1 IoU · v2 NCC · v3 ORB      │
+ │ explore/   YuNet en el PC     │                   │   anonymize/  render/  record/           │
+ │ eval/      (opcional)         │◄── JSON de cajas ─│ (opcional) modo "procesar vídeo"         │
  └───────────────────────────────┘                   └──────────────────────────────────────────┘
 ```
 
@@ -99,7 +99,9 @@ camera/      CameraController (CameraX), FrameConverter (ImageProxy RGBA → Mat
              copyRows y DeviceRotation (Kotlin puro)
 detect/      FaceDetector (interfaz), Detection, YuNetFaceDetector, HaarFaceDetector (frontal ∪ perfil ∪ perfil
              espejado + NMS), nms (Kotlin puro; gemelo de lab/anon/nms.py),
-             [hito 4b] HogFaceDetector, ClassicFaceDetector (Haar ∪ HOG + NMS)
+             [hito 4b] HogFaceDetector, ClassicFaceDetector (Haar ∪ HOG + NMS),
+             PlateDetector (CNN de matrículas, OpenCV DNN), decodeCenterNet (Kotlin puro; gemelo de
+             lab/anon/centernet.py::decode)
 geom/        Box (con iou), IntRect, IntSize, Geometry (Kotlin puro; gemelo de lab/anon/boxes.py),
              Homography (Kotlin puro; map ≡ lab/anon/orb_homography.py::apply_homography)
 track/       Track, Tracker, Relocalizer, greedyIouMatch, nccSearchRect (Kotlin puro),
@@ -249,14 +251,41 @@ botón Parar / salir de la app / error ─► Recorder.stop ─► IS_PENDING = 
 - **Al salir de la app** (`onStop`), se para y se guarda, porque la cámara deja de dar fotogramas.
 - **Sin tests JUnit:** todo depende de `MediaRecorder` y `MediaStore`. Se comprueba en el móvil.
 
+### 3.7 Matrículas (decidido en el H5, 2026-12-03)
+
+```
+cada PLATE_DETECT_EVERY = 5 fotogramas:
+  RGBA 640×480 → RGB → relleno hasta múltiplos de 32 → plate_cnn.onnx (OpenCV DNN)
+    → heatmap, size, offset (rejilla de paso 8) → decodeCenterNet: picos 3×3 ≥ PLATE_CNN_THRESHOLD
+en todos los fotogramas:
+  plateTracker.update(matrículas de este fotograma, o ninguna) → cajas + PLATE_ANON_MARGIN → pixelado
+```
+
+- **Por qué una CNN y no lo clásico:** las candidatas (Sobel + Otsu + morfología) solo encontraban la mitad de las matrículas de UC3M-LP, y el HOG+SVM no tenía un buen punto de trabajo: o 13 falsos positivos por imagen, o se le escapaba un tercio. La CNN propia tapa el 95 %, con 0,12 FP/imagen en la calle y 0,03 en fotos sin vehículos (las tablas están en `TASKS.md`, H5). El HOG+SVM y las candidatas quedan en `lab/` como la parte clásica.
+- **La red:** CenterNet sobre MobileNetV3-small preentrenada en ImageNet (torchvision, licencia BSD), con un FPN pequeño de 64 canales y tres cabezas: el heatmap del centro, el tamaño (en log, en unidades de la rejilla) y el desplazamiento dentro de la celda. Normaliza la entrada ella misma, así que recibe RGB en 0–255. Entrenada con UC3M-LP en `lab/train/plate_cnn.py`.
+- **Negativos de COCO:** UC3M-LP solo tiene calles con coches. Entrenada solo con eso, la primera versión veía matrículas en cualquier texto o teclado (54 tracks falsos en 20 s, enfocando a una pantalla). Por eso se entrena también con fotos de COCO sin vehículos, con más peso para las que tienen texto (teclados, pantallas, libros). Su objetivo es un heatmap vacío.
+- **A 640 px, no a la resolución de las caras:** la mediana de las matrículas mide 55 px de ancho a 640, y a 480 px se escapan el 30 % de las de < 40 px.
+- **Solo cada 5 fotogramas** (`CLAUDE.md` §5.3). Entre medias, su propio `Tracker` (el mismo código que el de caras) las da por perdidas y las mantiene tapadas a velocidad constante durante `PLATE_TRACK_MAX_AGE` = 10 fotogramas, es decir, aguanta una detección fallida.
+	- Una matrícula que entra en plano puede tardar hasta 4 fotogramas en taparse. Es la contrapartida de no ejecutar la red en cada fotograma.
+	- Las matrículas nunca pasan a `VISIBLE`.
+- **El relleno va abajo y a la derecha**, así que las cajas salen directamente en coordenadas del fotograma, sin reescalar.
+- **Fail-closed:** si las salidas de la red no tienen la forma esperada, `PlateDetector` lanza una excepción y ese fotograma no se pinta.
+- **Si falta el modelo** (`assets/models/plate_cnn.onnx` no va en git), la app arranca solo con caras y avisa con un toast.
+- **En "Depuración":** recuadros magenta y el botón "Matrículas: sí/no". La etapa "mat" del overlay mide la red, la decodificación y el tracker.
+
 ---
 
 ## 4. `lab/`
 
 ```
-lab/anon/      config.py  boxes.py  pixelate.py  haar.py  nms.py  hog.py  ncc.py  orb_homography.py  …  (primitivas propias)
-lab/train/     train_face_svm.py  train_plate_svm.py
-lab/export/    export_models.py
+lab/anon/      config.py  boxes.py  pixelate.py  haar.py  nms.py  ncc.py  orb_homography.py
+               filters.py  threshold.py  morphology.py  components.py  plates.py  hog.py  centernet.py  …
+               (primitivas propias)
+lab/train/     prepare_uc3m_lp.py (zip de UC3M-LP → data/uc3m-lp/)  prepare_coco_negatives.py (COCO → data/coco-neg/)
+               train_plate_svm.py  plate_cnn.py (PyTorch)  train_face_svm.py
+lab/eval/      plate_recall.py (recall de las candidatas a matrícula), plate_detect.py (HOG+SVM en test),
+               plate_cnn_eval.py (CNN en test, con OpenCV DNN como la app)
+lab/export/    export_models.py  export_plate_cnn.py (→ ONNX, comprobando que OpenCV DNN = PyTorch)
 lab/explore/   yunet_webcam.py y otros scripts sueltos para probar ideas
 lab/tests/     tests con imágenes sintéticas
 ```
@@ -280,6 +309,15 @@ lab/tests/     tests con imágenes sintéticas
 - El SVM se entrena con la clase positiva = 1, así que la puntuación es `w·x + b`.
 - `HOGDescriptor.setSVMDetector` espera exactamente `[w…, b]`, y marca una ventana si `w·x + b ≥ hitThreshold`.
 - Un test comprueba que una misma ventana obtiene la misma puntuación con NumPy y con `cv2.HOGDescriptor`.
+
+**`plate_cnn.onnx`** (la CNN de matrículas, §3.7; opset 17, exportada con el exportador clásico de PyTorch):
+- Entrada `image`: 1 × 3 × alto × ancho, RGB en 0–255 (float). Alto y ancho, libres pero múltiplos de 32.
+- Salidas, en una rejilla de paso 8 (`PLATE_CNN_STRIDE`):
+	- `heatmap` (1 × 1 × h × w): probabilidad de que el centro de una matrícula caiga en esa celda;
+	- `size` (1 × 2 × h × w): log del ancho y del alto, en celdas;
+	- `offset` (1 × 2 × h × w): posición del centro dentro de la celda.
+- Caja = centro (celda + offset) · 8, lados exp(size) · 8. Se decodifica igual en `lab/anon/centernet.py` y en `CenterNet.kt` (caso compartido en los tests).
+- Al exportar se comprueba que OpenCV DNN da lo mismo que PyTorch, en apaisado y en vertical.
 
 ### Modelos de terceros (en git, en `assets/`)
 
@@ -308,7 +346,8 @@ lab/tests/     tests con imágenes sintéticas
 | R4 | Caras pequeñas a la resolución de detección de 320×240 | Si sobran fps en el POCO, detectar a 640×480 (`DETECT_WIDTH`). |
 | R5 | Un umbral bajo pixela cosas que no son caras | Es aceptable por el principio 2. Se ajusta a ojo con el interruptor del umbral en el overlay de depuración. |
 | R6 | Nuestro HOG en NumPy ≠ `cv2.HOGDescriptor` (orden de bloques, ventana gaussiana, interpolación) | Test de equivalencia. **Plan B:** entrenar el SVM que se exporta con descriptores de `cv2.HOGDescriptor` y dejar el nuestro como ejercicio, con su diferencia medida. |
-| R7 | Matrículas pequeñas a la resolución de detección | Buscar las candidatas a 640×480 si hace falta. |
+| R7 | Matrículas pequeñas a la resolución de detección | La CNN trabaja a 640×480, y aun así tapa solo el 83 % de las de < 40 px de ancho. A ese tamaño apenas se leen; si el coche se acerca, crecen y ya se detectan. |
+| R12 | La CNN de matrículas es más lenta en el móvil que en el PC (29 ms) | Solo se ejecuta cada 5 fotogramas. Si pesa, se puede bajar a 480 px (17 ms en el PC, pierde matrículas pequeñas) o ejecutarla en otro hilo. |
 | R8 | La homografía supone una escena plana o que la cámara solo gira | El NCC corrige en una ventana de 2×. |
 | R9 | Salto de identidad del tracker estando en `VISIBLE` | Si se solapa con otro track, vuelve a `ANON` (§2). |
 | R10 | El pixelado con bloques medianos se puede revertir en parte con redes (McPherson, Shokri y Shmatikov, 2016) | Pocos bloques por lado. Valorar una opción de relleno sólido. |
