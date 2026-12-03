@@ -8,6 +8,7 @@ import dev.outis.consent.Enrollment
 import dev.outis.consent.FaceConsent
 import dev.outis.consent.FaceView
 import dev.outis.consent.Palm
+import dev.outis.consent.SessionGallery
 import dev.outis.consent.WhitelistStore
 import dev.outis.detect.Detection
 import dev.outis.detect.scaled
@@ -105,6 +106,32 @@ class Pipeline(
 
     /** Fotograma clave en que se reconoció por última vez cada track: se reconocen por turnos. */
     private val lastRecognized = HashMap<Int, Long>()
+
+    /**
+     * Quien ha dado el consentimiento con el gesto, recordado solo en memoria (CLAUDE.md §5.4): si vuelve, se le
+     * reconoce sin repetirlo. Solo la toca el hilo de análisis; se pierde al cerrar la app o con `forgetGestures`.
+     */
+    private val gallery = SessionGallery()
+
+    /** Cuántas personas recuerda la galería del gesto (para la interfaz). */
+    @Volatile
+    var galleryPeople = 0
+        private set
+
+    @Volatile
+    private var forgetRequested = false
+
+    /**
+     * Desde la interfaz: olvida a todos los de la galería del gesto, y quien esté destapado por el gesto vuelve a
+     * taparse (en el siguiente fotograma).
+     */
+    fun forgetGestures() {
+        forgetRequested = true
+    }
+
+    /** El nombre de una persona reconocida: de la lista blanca, o null si es alguien recordado por el gesto. */
+    fun personName(personId: Int): String? =
+        if (SessionGallery.isSessionId(personId)) null else whitelist?.current?.name(personId)
 
     /** Tracker v2: relocalización por NCC de las caras que YuNet pierde. Apagado por defecto (v1); se enciende desde "Depuración". */
     @Volatile
@@ -305,15 +332,26 @@ class Pipeline(
         val list = whitelist?.current
         val alive = tracker.tracks.mapTo(HashSet()) { it.id }
         lastRecognized.keys.retainAll(alive)   // solo tracks vivos: no crece
+        gallery.retainTracks(alive)
+        if (forgetRequested) {
+            forgetRequested = false
+            gallery.clear()
+            consent.clear()                    // quien estaba destapado por el gesto, se tapa
+        }
 
         // 1. Lo que haya terminado el hilo: firmas (se comparan aquí con la lista blanca actual, así un borrado
-        //    cuenta enseguida), palmas y la firma del alta.
+        //    cuenta enseguida, y con la galería del gesto), palmas y la firma del alta. La firma de una cara
+        //    destapada por el gesto se guarda en la galería, para reconocerla si vuelve.
         val recognized = HashMap<Int, Int?>()
         var palms: List<Palm>? = null
         val e = enrollment?.takeIf { !it.finished }
         worker.poll()?.let { res ->
             stats.consentMs = res.ms
-            if (list != null) for ((id, emb) in res.embeddings) if (id in alive) recognized[id] = list.best(emb)?.personId
+            for ((id, emb) in res.embeddings) {
+                if (id !in alive) continue
+                if (consent.consent(id) == Consent.Gesture) gallery.add(id, emb, now)
+                recognized[id] = listOfNotNull(list?.best(emb), gallery.best(emb)).maxByOrNull { it.similarity }?.personId
+            }
             palms = res.palms
             val emb = res.enrollEmbedding
             if (e != null && emb != null) onEnrollment?.invoke(e, e.offer(now, 1, pendingEnrollWidth, true, emb))
@@ -335,16 +373,27 @@ class Pipeline(
         }
 
         // 3. Trabajo nuevo, si el hilo está libre:
-        //    - lista blanca, en los fotogramas clave: hasta RECOGNIZE_PER_KEYFRAME caras, por turnos (primero las
-        //      destapadas por la lista blanca, que hay que confirmar; luego las que hace más que no se miran);
+        //    - SFace, en los fotogramas clave: hasta RECOGNIZE_PER_KEYFRAME caras, por turnos. Primero las
+        //      destapadas por la lista blanca o la galería, que hay que confirmar; luego las destapadas por el
+        //      gesto a las que les faltan firmas en la galería (de frente); luego las que hace más que no se miran.
+        //      Las destapadas por el gesto que ya tienen sus firmas no se miran: no hace falta;
         //    - manos, como mucho cada GESTURE_EVERY fotogramas y solo si hay caras.
         if (worker.isIdle) {
-            val faces = if (consentOn && keyframe && list != null && !list.isEmpty && worker.canRecognize) {
-                detections.indices.filter { detections[it].landmarks != null }
-                    .sortedWith(compareBy({ if (consent.consent(ids[it]) is Consent.Whitelisted) 0 else 1 },
-                        { lastRecognized[ids[it]] ?: Long.MIN_VALUE }))
+            val canMatch = (list != null && !list.isEmpty) || !gallery.isEmpty
+            val faces = if (consentOn && keyframe && worker.canRecognize) {
+                detections.indices.mapNotNull { i ->
+                    val det = detections[i]
+                    val id = ids[i]
+                    val priority = when (consent.consent(id)) {
+                        is Consent.Whitelisted -> 0
+                        Consent.Gesture -> if (gallery.wants(id, now) && ConsentGeometry.isFrontal(det.landmarks)) 1 else null
+                        null -> if (canMatch) 2 else null
+                    }
+                    if (det.landmarks == null || priority == null) null else Triple(i, id, priority)
+                }
+                    .sortedWith(compareBy({ it.third }, { lastRecognized[it.second] ?: Long.MIN_VALUE }))
                     .take(Config.RECOGNIZE_PER_KEYFRAME)
-                    .map { ConsentWorker.Face(ids[it], detections[it].scaled(sx, sy)) }
+                    .map { (i, id, _) -> ConsentWorker.Face(id, detections[i].scaled(sx, sy)) }
             } else {
                 emptyList()
             }
@@ -383,7 +432,9 @@ class Pipeline(
             val confirmed = tr.sinceMeasured == 0 && if (flowOn) tr.misses < Config.FACE_DETECT_EVERY else tr.misses == 0
             FaceView(tr.id, tr.box, confirmed, frontal[tr.id])
         }
-        return consent.update(now, faces, palms, recognized) { list?.contains(it) == true }
+        val visible = consent.update(now, faces, palms, recognized) { gallery.contains(it) || list?.contains(it) == true }
+        galleryPeople = gallery.size
+        return visible
     }
 
     /** Un fotograma de matrículas (ARCHITECTURE §3.7), con `gray` ya calculado. Devuelve lo que hay que tapar. */

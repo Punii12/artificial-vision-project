@@ -37,6 +37,8 @@
 
 Después, mira a la cámara de frente, tú solo en plano, unos segundos.</string>
     <string name="whitelist_save_failed">No se pudo guardar la lista blanca</string>
+    <string name="gallery_forget">Olvidar gestos (%1$d)</string>
+    <string name="gallery_forgotten">Olvidadas las caras del gesto</string>
     <string name="enroll_look">Mira a la cámara de frente (%1$d/%2$d) · toca para cancelar</string>
     <string name="enroll_no_face">No se ve ninguna cara · toca para cancelar</string>
     <string name="enroll_several_faces">Solo debe haber una cara en plano · toca para cancelar</string>

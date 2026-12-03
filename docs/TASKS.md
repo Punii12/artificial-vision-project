@@ -617,6 +617,8 @@ Decidido con el usuario (D4): se hacen el H6 y el H7, en la misma rama. Alcance:
 - [x] El consentimiento va ligado al track: se pierde si el track deja de estar confirmado o toca a otro. En "Depuración", "destapada (gesto)" y el progreso de la palma.
 - [x] *Tests:* `ConsentGeometryTest` (4) y `FaceConsentTest` (11): 3 s, la palma que desaparece, de perfil, palma ambigua, sin confirmar, tocando a otra cara…
 - [ ] [and] **Probar en el POCO:** gesto con una y con dos personas, de perfil, al cruzarse, con la mano tapando la cara; coste (etapa "cons").
+- [x] **Galería del gesto, solo en memoria** (`SessionGallery`, 2026-12-03). En el POCO, repetir el gesto cada vez que la cara se perdía un momento era molesto. Decidido con el usuario: quien hace el gesto queda recordado en memoria (5 firmas de SFace, como mucho 20 personas), y si vuelve se le reconoce como a la lista blanca. Nada en disco; "Olvidar gestos" en el diálogo de la lista blanca. *Tests:* `SessionGalleryTest` (6).
+- [ ] [and] **Probar en el POCO:** gesto, salir de plano y volver (y girar o tapar la cara un momento): ¿se destapa sola en ~1 s? Que otra persona que entra después no herede el gesto. "Olvidar gestos".
 
 ## Hito 7 — (Opcional) Lista blanca con SFace (rama `consentimiento`, 2026-12-03)
 

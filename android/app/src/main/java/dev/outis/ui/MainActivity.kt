@@ -34,6 +34,7 @@ import dev.outis.consent.Consent
 import dev.outis.consent.ConsentWorker
 import dev.outis.consent.Enrollment
 import dev.outis.consent.SFaceEmbedder
+import dev.outis.consent.SessionGallery
 import dev.outis.consent.WhitelistStore
 import dev.outis.detect.PlateWorker
 import dev.outis.detect.YuNetFaceDetector
@@ -303,12 +304,14 @@ class MainActivity : ComponentActivity() {
         val flow = pipeline.useFaceFlow
         val consent = pipeline.consent
         val now = System.nanoTime() / 1_000_000
-        val list = pipeline.whitelist?.current
         val boxes = tracker.tracks.map { t ->
             val palm = consent.palmProgressMs(t.id, now)?.let { " palma %.1f/%.0f s".format(it / 1000f, Config.PALM_HOLD_MS / 1000f) }.orEmpty()
             val (label, state) = when (val c = consent.consent(t.id)) {
                 Consent.Gesture -> "#${t.id} destapada (gesto)" to TrackState.VISIBLE
-                is Consent.Whitelisted -> "#${t.id} destapada: ${list?.name(c.personId) ?: "?"}" to TrackState.VISIBLE
+                is Consent.Whitelisted -> {
+                    val who = if (SessionGallery.isSessionId(c.personId)) "recordada (gesto)" else pipeline.personName(c.personId) ?: "?"
+                    "#${t.id} destapada: $who" to TrackState.VISIBLE
+                }
                 null -> when {
                 !t.isLost -> "#${t.id}$palm" to TrackState.DETECTED
                 t.isRelocalized && flow -> "#${t.id} flujo ${t.misses}/${Config.FACE_FLOW_MAX_MISSES}" to TrackState.RELOCALIZED
@@ -435,16 +438,27 @@ class MainActivity : ComponentActivity() {
 
     // --- Lista blanca (hilo principal) ---
 
-    /** Las personas dadas de alta: tocar una la borra (tras confirmarlo). "Dar de alta" empieza un alta. */
+    /**
+     * Las personas dadas de alta: tocar una la borra (tras confirmarlo). "Dar de alta" empieza un alta. Si la
+     * galería del gesto (en memoria) recuerda a alguien, "Olvidar gestos" la vacía.
+     */
     private fun showWhitelist() {
-        val store = pipeline?.whitelist ?: return
+        val p = pipeline ?: return
+        val store = p.whitelist ?: return
         val people = store.current.people
         val names = people.map { getString(R.string.whitelist_item, it.name) }.toTypedArray()
+        val remembered = p.galleryPeople
         AlertDialog.Builder(this)
             .setTitle(if (people.isEmpty()) R.string.whitelist_empty else R.string.whitelist_title)
             .setItems(names) { _, i -> confirmRemove(people[i].id, people[i].name) }
             .setPositiveButton(R.string.whitelist_add) { _, _ -> askEnrollmentConsent() }
             .setNegativeButton(R.string.close, null)
+            .apply {
+                if (remembered > 0) setNeutralButton(getString(R.string.gallery_forget, remembered)) { _, _ ->
+                    pipeline?.forgetGestures()
+                    toast(R.string.gallery_forgotten)
+                }
+            }
             .show()
     }
 

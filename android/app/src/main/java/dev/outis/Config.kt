@@ -350,6 +350,15 @@ object Config {
     const val GESTURE_EVERY = 3
     const val GESTURE_LONG_SIDE = 320
 
+    /**
+     * Galería del gesto (solo en memoria, CLAUDE.md §5.4): de quien da el consentimiento con la palma se guardan
+     * 5 firmas, de frente, con al menos 300 ms entre ellas, para reconocerlo si vuelve. Como mucho 20 personas
+     * (al llegar, se olvida la más antigua).
+     */
+    const val GALLERY_SAMPLES = 5
+    const val GALLERY_SPACING_MS = 300L
+    const val GALLERY_MAX_PEOPLE = 20
+
     /** "De frente", según los puntos de YuNet: ojos casi horizontales y la nariz casi entre ellos. */
     const val FRONTAL_MAX_ROLL_DEG = 20f
     const val FRONTAL_MAX_NOSE_OFFSET = 0.25f
