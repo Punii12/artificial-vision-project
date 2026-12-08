@@ -335,8 +335,12 @@ object Config {
     /** Gesto: la palma abierta, junto a la cara (a su lado o por encima), durante 3 s seguidos… */
     const val PALM_HOLD_MS = 3000L
 
-    /** …sin dejar de verse más de esto (la mano se busca cada pocos fotogramas y a veces falla uno). */
-    const val PALM_GAP_MS = 600L
+    /**
+     * …sin dejar de contar más de esto. Las manos se buscan cada 3 fotogramas o más (150–300 ms, según lo ocupado
+     * que esté el hilo con SFace), y MediaPipe a veces falla una búsqueda. Con 600 ms bastaban dos fallos seguidos
+     * para empezar de cero, y en el POCO la cuenta "se paraba y volvía a empezar" (2026-12-03).
+     */
+    const val PALM_GAP_MS = 1000L
 
     /** "Junto a la cara": hasta 1,5 anchos a cada lado, 1,5 altos por encima y medio alto por debajo. */
     const val PALM_ZONE_SIDE = 1.5f

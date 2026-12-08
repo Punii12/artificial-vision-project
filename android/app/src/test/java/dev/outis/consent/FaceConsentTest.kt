@@ -14,8 +14,8 @@ class FaceConsentTest {
     private val palm = Palm(300f, 220f)                 // a la derecha de la cara
     private val everyone: (Int) -> Boolean = { true }
 
-    private fun view(id: Int = 1, box: Box = face, confirmed: Boolean = true, frontal: Boolean? = true) =
-        FaceView(id, box, confirmed, frontal)
+    private fun view(id: Int = 1, box: Box = face, confirmed: Boolean = true, frontal: Boolean? = true, tracked: Boolean = confirmed) =
+        FaceView(id, box, confirmed, frontal, tracked)
 
     /** Palma junto a la cara cada 100 ms, de `from` a `to` (ms). Devuelve lo visible al final. */
     private fun holdPalm(from: Long, to: Long, faces: List<FaceView> = listOf(view())): Set<Int> {
@@ -78,6 +78,20 @@ class FaceConsentTest {
         assertTrue(consent.update(1700, listOf(view(confirmed = false)), listOf(palm), emptyMap(), everyone).isEmpty())
         assertTrue(holdPalm(1800, 2900).isEmpty())
         assertEquals(setOf(1), holdPalm(3000, 3000))           // 3 s desde el principio
+    }
+
+    @Test
+    fun `si el flujo sigue la cara sin confirmar, la palma cuenta, pero el gesto espera a confirmarla`() {
+        val followed = view(confirmed = false, tracked = true)
+        assertTrue(holdPalm(0, 3500, listOf(followed)).isEmpty())   // 3,5 s de palma, sin confirmar: sigue tapada
+        assertEquals(setOf(1), holdPalm(3600, 3600))                // al confirmarse, se destapa
+    }
+
+    @Test
+    fun `con el gesto dado, sin confirmar se tapa aunque el flujo la siga`() {
+        holdPalm(0, 3000)
+        assertTrue(consent.update(3100, listOf(view(confirmed = false, tracked = true)), listOf(palm), emptyMap(), everyone).isEmpty())
+        assertNull(consent.consent(1))
     }
 
     @Test

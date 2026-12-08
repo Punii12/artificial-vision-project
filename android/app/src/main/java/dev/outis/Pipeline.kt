@@ -450,7 +450,10 @@ class Pipeline(
         val faces = tracker.tracks.map { tr ->
             // Confirmado: detectado en el último fotograma clave y seguido sin perderse desde entonces.
             val confirmed = tr.sinceMeasured == 0 && if (flowOn) tr.misses < Config.FACE_DETECT_EVERY else tr.misses == 0
-            FaceView(tr.id, tr.box, confirmed, frontal[tr.id])
+            // Seguido: encontrado en este fotograma, aunque sea solo por el flujo (YuNet no siempre ve la cara con la
+            // mano al lado). Basta para que cuente la palma, no para destaparla. Con la NCC, no: se iba a otras cosas.
+            val tracked = tr.sinceMeasured == 0 && (flowOn || tr.misses == 0)
+            FaceView(tr.id, tr.box, confirmed, frontal[tr.id], tracked)
         }
         val visible = consent.update(now, faces, palms, recognized) { gallery.contains(it) || list?.contains(it) == true }
         galleryPeople = gallery.size

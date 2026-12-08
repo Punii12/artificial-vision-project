@@ -633,6 +633,10 @@ Decidido con el usuario (D4): se hacen el H6 y el H7, en la misma rama. Alcance:
 		- en modo VIDEO (sigue la mano entre búsquedas) en vez de IMAGE;
 		- un momento sin confirmar la cara ya no tira lo que llevaba la palma (cuenta como un momento sin palma, ≤ 600 ms).
 		- En "Depuración": cada mano que ve MediaPipe, con su gesto, su puntuación y por qué no cuenta; y "de lado" en las caras. *Tests:* 3 más (`FaceConsentTest` 2, `ConsentGeometryTest` 1). 121 en total.
+	- [x] Probado (2026-12-03): **va mucho mejor**. Pero a veces, viéndose la palma y la cara, la cuenta no empezaba, o se paraba y volvía a empezar. Dos causas probables, corregidas:
+		- con la mano al lado, YuNet a veces no ve la cara en un fotograma clave y la cara queda sin confirmar, y entonces la palma no contaba. Ahora cuenta si el flujo sigue encontrando la cara (`FaceView.tracked`); el gesto se sigue dando solo con la cara confirmada;
+		- `PALM_GAP_MS` de 600 ms a 1 s: las manos se buscan cada 150–300 ms, y dos fallos seguidos de MediaPipe ya reiniciaban la cuenta.
+		- *Tests:* 2 más en `FaceConsentTest`. 123 en total.
 	- [ ] [and] **Probar en el POCO** si ahora cuesta menos, con las dos manos. Si sigue costando, mirar en "Depuración" qué dice la mano: si sale con puntuación baja, bajar `PALM_MIN_SCORE` (0,6); si sale "de lado", el límite de frente; si se pierde a ratos, subir `PALM_GAP_MS` (600 ms).
 - [x] **Galería del gesto, solo en memoria** (`SessionGallery`, 2026-12-03). En el POCO, repetir el gesto cada vez que la cara se perdía un momento era molesto. Decidido con el usuario: quien hace el gesto queda recordado en memoria (5 firmas de SFace, como mucho 20 personas), y si vuelve se le reconoce como a la lista blanca. Nada en disco; "Olvidar gestos" en el diálogo de la lista blanca. *Tests:* `SessionGalleryTest` (6).
 - [ ] [and] **Probar en el POCO:** gesto, salir de plano y volver (y girar o tapar la cara un momento): ¿se destapa sola en ~1 s? Que otra persona que entra después no herede el gesto. "Olvidar gestos".

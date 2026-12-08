@@ -282,8 +282,10 @@ hilo ConsentWorker: SFace (alignCrop + firma) y MediaPipe, sobre copias hechas a
 	- "Junto a la cara": hasta 1,5 anchos a cada lado, 1,5 altos por encima y medio alto por debajo. Si una palma cae junto a dos caras, no cuenta para ninguna.
 	- **Pero no sobre la cara:** si el centro de la palma cae en la caja de alguna cara, ampliada un 25 % por lado, no cuenta para nadie. Taparse la cara con la mano es el gesto de "no me grabes". Al principio la zona incluía la cara, y en el POCO una mano tapando media cara la destapó (2026-12-03). Tampoco cuenta para la cara de al lado, aunque caiga en su zona.
 	- "De frente": ojos casi horizontales (≤ 20°) y nariz casi en su mediatriz (≤ 0,25 de la distancia entre ojos), con los puntos de la última detección de YuNet. El modo clásico (Haar) no da puntos, así que con él no hay gesto ni lista blanca.
-	- 3 s seguidos. Si la palma deja de contar más de 600 ms, se empieza de cero.
-		- Un momento sin confirmar la cara (YuNet falla un fotograma clave con la mano tan cerca, o el flujo se pierde al pasar la mano) cuenta como un momento sin palma: la cara sigue tapada, pero no se pierde lo que llevaba la palma. Al principio se perdía, y era otra razón de que costara.
+	- 3 s seguidos. Si la palma deja de contar más de 1 s, se empieza de cero. Eran 600 ms, pero las manos se buscan cada 150–300 ms y MediaPipe a veces falla una: con dos fallos seguidos, la cuenta "se paraba y volvía a empezar".
+		- Con la mano tan cerca, YuNet a veces no ve la cara en un fotograma clave, y la cara queda sin confirmar 3 fotogramas o más. Al principio eso tiraba lo que llevaba la palma, y era otra razón de que costara.
+		- Ahora, si el flujo sigue encontrando la cara, la palma sigue contando, pero el gesto solo se da con la cara confirmada: si los 3 s se cumplen sin confirmar, se da al confirmarse.
+		- Si ni el flujo la encuentra, la palma no cuenta, pero lo que llevaba aguanta hasta 1 s, como un momento sin palma.
 		- Un gesto ya dado sí se pierde en cuanto la cara deja de estar confirmada (fail-closed).
 - **Galería del gesto** (`SessionGallery`, 2026-12-03): el consentimiento del gesto se perdía en cuanto la cara dejaba de estar confirmada (al girarla, taparla o salir de plano), y había que repetir el gesto. Ahora quien lo hace queda recordado, solo en memoria:
 	- mientras su track está destapado por el gesto, se guardan hasta 5 firmas de SFace de su cara, de frente y con ≥ 300 ms entre ellas;
