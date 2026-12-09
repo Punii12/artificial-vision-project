@@ -39,6 +39,9 @@ Se hacen los dos, en la rama `consentimiento` (ver H6 y H7).
 
 Cosas vistas al probar en el POCO que conviene mejorar más adelante. No bloquean ningún hito.
 
+- [x] **Ajustes de "Depuración" plegables** (2026-12-08, para la demo de la exposición). Al abrir "Depuración", los 7 ajustes, uno debajo de otro, tapaban casi toda la imagen. Ahora "Depuración" enciende las cajas y las estadísticas con los ajustes plegados en una pestaña ("▲ Ajustes"), y al desplegarlos van de dos en dos, más pequeños (`styles.xml`).
+- [ ] [and] **Probar en el POCO** que la pestaña plegada no tapa la imagen y que los ajustes desplegados se leen bien.
+
 - [ ] **Máscaras fantasma del tracker** (anotado el 2026-12-02). Afecta al tracker en general (v1), no solo al v3.
 	- **Síntoma:** YuNet pierde una cara un fotograma y la vuelve a detectar, pero queda además otra máscara durante `TRACK_MAX_AGE` (5) fotogramas.
 	- **Por qué:** la detección que vuelve no casa con su track perdido, porque su IoU con la posición predicha es menor que `TRACK_IOU_MIN` (0,3). Se abre un track nuevo, y el viejo sigue tapando hasta caducar.

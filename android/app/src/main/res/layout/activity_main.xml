@@ -66,64 +66,107 @@
         android:textSize="18sp"
         android:visibility="gone" />
 
+    <!-- "Depuración": las cajas y las estadísticas (pintadas sobre la imagen) y, debajo, los ajustes, que se
+         despliegan y se pliegan con su pestaña. Al abrir "Depuración" empiezan plegados, para que los botones no
+         tapen la imagen. El panel no tiene fondo ni escucha toques: donde no hay controles, no estorba. -->
     <LinearLayout
         android:id="@+id/debugPanel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:layout_marginBottom="88dp"
-        android:background="#99000000"
         android:orientation="vertical"
-        android:padding="12dp"
         android:visibility="gone">
 
         <TextView
-            android:id="@+id/thresholdLabel"
+            android:id="@+id/debugHeader"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textColor="@android:color/white" />
+            android:layout_marginStart="8dp"
+            android:background="#CC000000"
+            android:gravity="center_vertical"
+            android:minHeight="40dp"
+            android:paddingHorizontal="14dp"
+            android:text="@string/debug_settings_show"
+            android:textColor="@android:color/white"
+            android:textStyle="bold" />
 
-        <SeekBar
-            android:id="@+id/thresholdBar"
+        <LinearLayout
+            android:id="@+id/debugControls"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:max="95"
-            android:min="10" />
+            android:background="#CC000000"
+            android:orientation="vertical"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:visibility="gone">
 
-        <Button
-            android:id="@+id/detectSize"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/detectMode"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+                <TextView
+                    android:id="@+id/thresholdLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="@android:color/white"
+                    android:textSize="12sp" />
 
-        <Button
-            android:id="@+id/faceFlowMode"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+                <SeekBar
+                    android:id="@+id/thresholdBar"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:max="95"
+                    android:min="10" />
+            </LinearLayout>
 
-        <Button
-            android:id="@+id/trackerMode"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+            <!-- De dos en dos. Si uno está oculto (falta su modelo), el otro ocupa la fila. -->
+            <LinearLayout style="@style/DebugRow">
 
-        <Button
-            android:id="@+id/cameraMotionMode"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+                <Button
+                    android:id="@+id/detectMode"
+                    style="@style/DebugButton" />
 
-        <Button
-            android:id="@+id/consentMode"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+                <Button
+                    android:id="@+id/detectSize"
+                    style="@style/DebugButton"
+                    android:layout_marginStart="4dp" />
+            </LinearLayout>
 
-        <Button
-            android:id="@+id/platesMode"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
+            <LinearLayout style="@style/DebugRow">
+
+                <Button
+                    android:id="@+id/faceFlowMode"
+                    style="@style/DebugButton" />
+
+                <Button
+                    android:id="@+id/trackerMode"
+                    style="@style/DebugButton"
+                    android:layout_marginStart="4dp" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/DebugRow">
+
+                <Button
+                    android:id="@+id/cameraMotionMode"
+                    style="@style/DebugButton" />
+
+                <Button
+                    android:id="@+id/platesMode"
+                    style="@style/DebugButton"
+                    android:layout_marginStart="4dp" />
+            </LinearLayout>
+
+            <LinearLayout style="@style/DebugRow">
+
+                <Button
+                    android:id="@+id/consentMode"
+                    style="@style/DebugButton" />
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
 
     <LinearLayout

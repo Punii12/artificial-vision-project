@@ -359,10 +359,14 @@ class MainActivity : ComponentActivity() {
             binding.record.isEnabled = false   // hasta que el hilo de análisis haya empezado o parado
             onAnalysisThread(::toggleRecording)
         }
+        // "Depuración" enciende las cajas y las estadísticas, con los ajustes plegados: así se ve la imagen entera.
+        // Los ajustes se despliegan con su pestaña.
         binding.debugToggle.setOnClickListener {
             debug = !debug
             binding.debugPanel.isVisible = debug
+            showDebugSettings(false)
         }
+        binding.debugHeader.setOnClickListener { showDebugSettings(!binding.debugControls.isVisible) }
 
         // Lista blanca: alta (con consentimiento explícito) y borrado. Solo si está SFace.
         binding.whitelistButton.isVisible = pipeline?.canRecognize == true
@@ -451,6 +455,12 @@ class MainActivity : ComponentActivity() {
             binding.cameraMotionMode.text =
                 getString(if (p.useCameraMotion) R.string.camera_motion_on else R.string.camera_motion_off)
         }
+    }
+
+    /** Hilo principal. Despliega o pliega los ajustes de "Depuración" (las cajas se siguen viendo igual). */
+    private fun showDebugSettings(open: Boolean) {
+        binding.debugControls.isVisible = open
+        binding.debugHeader.setText(if (open) R.string.debug_settings_hide else R.string.debug_settings_show)
     }
 
     private fun faceFlowLabel(on: Boolean): String =

@@ -5,6 +5,8 @@
     <string name="camera_error">No se pudo abrir la cámara</string>
     <string name="switch_camera">Cambiar cámara</string>
     <string name="debug">Depuración</string>
+    <string name="debug_settings_show">▲ Ajustes</string>
+    <string name="debug_settings_hide">▼ Ocultar ajustes</string>
     <string name="threshold_label">Umbral YuNet: %1$.2f</string>
     <string name="detect_size">Detección: %1$d px</string>
     <string name="detect_mode_yunet">Detector: YuNet</string>
